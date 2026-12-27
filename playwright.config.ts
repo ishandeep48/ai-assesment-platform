@@ -1,0 +1,38 @@
+import { defineConfig, devices } from '@playwright/test';
+
+export default defineConfig({
+  testDir: './tests/e2e',
+  globalSetup: './tests/e2e/global-setup.ts',
+  timeout: 180_000,
+  expect: { timeout: 20_000 },
+  fullyParallel: false,
+  workers: 1,
+  retries: 0,
+  reporter: [['list']],
+  use: {
+    baseURL: 'http://localhost:5178',
+    trace: 'retain-on-failure',
+  },
+  projects: [
+    {
+      // Use the system Google Chrome (no browser download required on this machine).
+      name: 'chrome',
+      use: { ...devices['Desktop Chrome'], channel: 'chrome' },
+    },
+  ],
+  webServer: {
+    // Cleanup MUST happen before the server process starts: Playwright launches
+    // the webServer before globalSetup, so a setup-time rm would unlink the DB
+    // the live server has open (deleted inode → no app.db on disk afterwards).
+    command: 'rm -rf data/e2e && npx tsx server/index.ts',
+    url: 'http://localhost:5178/api/health',
+    reuseExistingServer: false,
+    timeout: 60_000,
+    env: {
+      PORT: '5178',
+      DAP_DATA_DIR: 'data/e2e',
+      // Screenshot tests intentionally reuse the same fixture questions.
+      DAP_DISABLE_DEDUPE: '1',
+    },
+  },
+});
