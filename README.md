@@ -1,0 +1,101 @@
+# Debugging Assessment Platform
+
+Local-first web app for **timed C++17 debugging assessments**. It generates a debugging
+challenge with **your own LLM server** (buggy starter code + tests), you fix the code in a
+Monaco editor against visible tests under a countdown, and the platform evaluates your
+submission in a **sandboxed runner**, scores it transparently, and exports a
+self-contained **Markdown report** with an evaluator prompt for a fresh ChatGPT session.
+Everything runs on your machine — no cloud, no accounts, no telemetry.
+
+## The interface
+
+A dark-first **developer workstation** (Linear / Vercel / Raycast inspired): deep-charcoal
+surfaces, one electric-violet accent used sparingly, and Inter + JetBrains Mono
+**self-hosted locally** (no CDN, works offline). A collapsible sidebar drives navigation —
+Dashboard, the assessment flow (configure → workbench → results), a filterable **Question
+History**, a **Performance** analytics dashboard, and Settings. The assessment workspace
+itself is a resizable three-panel IDE — problem brief on the left, Monaco editor over a
+test/output panel in the center, and an optional AI-assistant pane on the right. A refined
+light theme is included, and all motion honours `prefers-reduced-motion`.
+
+## What it does
+
+- **Question generation** — a three-stage pipeline on your LLM (OpenAI- or Anthropic-compatible,
+  any host/port, plus an offline `stub` provider): it first **designs the concept** (ideation),
+  then **generates** a strict-JSON challenge (buggy starter + tests) from it, then **validates it
+  in the sandbox** — the starter must compile and fail ≥1 visible test (logical bug, never a
+  crash), and the reference solution must pass every test. Rejected questions are regenerated with
+  the errors fed back. The workbench shows live per-stage progress (spinner → tick, “fixing…”
+  during the auto-repair loop), and you can **cancel generation at any time** — the in-flight LLM
+  request is aborted immediately and the assessment moves to a distinct *cancelled* state you can
+  retry.
+- **Sealed hidden tests** — hidden tests run only after you submit; nothing leaks to the
+  browser beforehand.
+- **Sandboxed execution** — auto-detects the strongest backend: Docker → bubblewrap →
+  opt-in insecure fallback (loudly flagged). Boundaries: [`docs/SECURITY.md`](docs/SECURITY.md).
+- **Timed loop** — run visible tests as often as you like, reset to starter, progressive
+  hints (each costs points), multi-attempt revise & resubmit, auto-submit on timeout.
+- **AI assistant (optional, per assessment)** — a read-only chat that can explain your code
+  and answer C++ syntax questions, but is **forbidden from revealing the bug, the correct
+  logic, or the fix** (strict prompt + fail-closed guard classifier). It never sees the
+  reference solution or hidden tests, and its usage is recorded in the report.
+- **Report** — 12-section Markdown: work history with diffs, test history, results,
+  scoring breakdown, reference solution + bug analysis, AI-assistant usage stats, and an
+  evaluator system prompt for ChatGPT.
+- **Question history** — a filterable archive of every generated challenge (search by title or
+  topic, filter by difficulty and status) alongside the score you earned on each.
+- **Performance analytics** — a deep-dive dashboard aggregated server-side from your history:
+  completion rate, average/best score and day streak, a score-over-time trend, per-difficulty and
+  per-topic breakdowns, average points per scoring component, the hidden-test categories you miss
+  most, and hint / blocked-assistant usage. Charts are hand-rolled SVG & CSS (no chart library).
+
+## Run it
+
+Requirements: **Node.js ≥ 22.13** (uses built-in `node:sqlite`), **g++** (C++17), and a
+sandbox backend (Docker or bubblewrap; see above).
+
+```bash
+npm install
+npm run build      # build the SPA into web/dist
+npm start          # API + app on http://localhost:5177
+```
+
+Dev mode (hot reload): `npm run dev` → app on :5173, API proxied from :5177.
+
+If your system `node` is older than 22.13, prepend a newer one:
+
+```bash
+export PATH="$HOME/.local/share/pi-node/node-v22.23.2-linux-x64/bin:$PATH"
+```
+
+## Configure your LLM server
+
+Open **Settings** in the app:
+
+1. Pick the dialect — **OpenAI-compatible** (Ollama, LM Studio, vLLM, …) or
+   **Anthropic-compatible** — and enter **host + port** (or a full base URL).
+2. Click **Detect models** — models from your server appear in a dropdown; pick one
+   (or type a custom model ID).
+3. **Test connection** to verify.
+
+For reasoning models, set **Reasoning effort** to `none` (or leave the default large token
+budget) — reasoning models can otherwise burn the whole token budget and return no answer.
+Keys never leave the server. See `.env.example` for env-var seeding.
+
+## Commands
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev` | dev servers (API :5177 + Vite :5173) |
+| `npm run build` | build the SPA |
+| `npm start` | production server (API + SPA, :5177) |
+| `npm test` | unit + integration tests (integration needs a sandbox) |
+| `npm run test:e2e` | Playwright end-to-end (expects `web/dist`) |
+| `npm run typecheck` | `tsc --noEmit` (server + web) |
+
+Scores are platform metrics, not predictions of any official exam result; subjective
+quality is left to the report's ChatGPT evaluator.
+
+## License
+
+MIT © 2026 [Ishandeep48](https://github.com/Ishandeep48) — see [LICENSE](LICENSE).
