@@ -1,0 +1,302 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { blueprintSchema } from '../../shared/schemas.js';
+import {
+  buildMessages,
+  buildIdeationMessages,
+  SYSTEM_PROMPT_IDEATION,
+} from '../../server/llm/prompt.js';
+import { stubQuestion } from '../../server/llm/stub.js';
+import { generateQuestion } from '../../server/llm/index.js';
+import type { AssessmentConfig, GenerationProgress } from '../../shared/types.js';
+
+// The state-machine tests below drive generateQuestion through the OpenAI path
+// with a fake LLM. vi.mock is hoisted above the imports, so this mocked settings
+// module is in place before server/llm/index.js loads: no DB is touched and the
+// provider resolves to openai (callOpenAI -> global fetch, which we stub).
+vi.mock('../../server/settings.js', () => ({
+  getLlmSettings: () => ({
+    provider: 'openai',
+    host: '127.0.0.1',
+    port: '9',
+    baseUrl: '',
+    model: 'fake-model',
+    apiKey: '',
+    timeoutMs: 5000,
+    maxTokens: 1024,
+    temperature: 0.5,
+    reasoningEffort: '',
+  }),
+}));
+
+const config: AssessmentConfig = {
+  difficulty: 'Easy',
+  language: 'cpp17',
+  topic: 'Arrays',
+  visibleCount: 3,
+  hiddenCount: 7,
+  durationMin: 20,
+  maxAttempts: 1,
+  hintsEnabled: false,
+  aiAssistanceEnabled: false,
+  revealHiddenAfter: false,
+};
+
+const blueprint = {
+  title: 'Sum of Positives',
+  topic: 'Arrays',
+  problem_idea: 'Read n integers and print the sum of all positive numbers in the array.',
+  intended_approach: 'Loop through the array, adding each element greater than zero to a total.',
+  bug_nature:
+    'Off-by-one: the loop reads one element past the end because it uses <= n instead of < n.',
+  difficulty: 'Easy',
+} as const;
+
+let llmResponses: string[] = [];
+let callCount = 0;
+
+function mockLLM(responses: string[]) {
+  llmResponses = responses;
+  callCount = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      const content = llmResponses[Math.min(callCount, llmResponses.length - 1)];
+      callCount++;
+      return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }),
+  );
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('blueprintSchema', () => {
+  it('accepts a valid concept', () => {
+    const parsed = blueprintSchema.parse(blueprint);
+    expect(parsed.title).toBe('Sum of Positives');
+    expect(parsed.difficulty).toBe('Easy');
+  });
+
+  it('rejects too-short fields, a bad difficulty, and missing keys', () => {
+    expect(() => blueprintSchema.parse({ ...blueprint, problem_idea: 'short' })).toThrow();
+    expect(() => blueprintSchema.parse({ ...blueprint, difficulty: 'Extreme' })).toThrow();
+    expect(() => blueprintSchema.parse({ title: 'x' })).toThrow();
+  });
+});
+
+describe('ideation prompt (stage 1)', () => {
+  it('forbids code and test cases', () => {
+    expect(SYSTEM_PROMPT_IDEATION).toMatch(/NO code/i);
+    expect(SYSTEM_PROMPT_IDEATION).toMatch(/test cases/i);
+  });
+
+  it('sends topic + difficulty and asks for concept only', () => {
+    const msgs = buildIdeationMessages(config, 'Arrays', ['Old Problem']);
+    expect(msgs[0].content).toBe(SYSTEM_PROMPT_IDEATION);
+    expect(msgs[1].content).toContain('Arrays');
+    expect(msgs[1].content).toContain('Easy');
+    expect(msgs[1].content).toMatch(/concept only/i);
+    expect(msgs[1].content).toContain('Old Problem'); // recent titles passed for dedupe
+  });
+});
+
+describe('generation prompt (stage 2) embeds the blueprint', () => {
+  it('instructs the model to realize the exact concept', () => {
+    const msgs = buildMessages(config, 'Arrays', [], blueprint);
+    const user = msgs[1].content;
+    expect(user).toContain('REALIZE EXACTLY THIS CONCEPT');
+    expect(user).toContain('Sum of Positives');
+    expect(user).toContain('reads one element past the end'); // bug_nature carried through
+  });
+
+  it('omits the realize block when no blueprint is given', () => {
+    const msgs = buildMessages(config, 'Arrays', []);
+    expect(msgs[1].content).not.toContain('REALIZE EXACTLY THIS CONCEPT');
+  });
+});
+
+describe('generateQuestion state machine', () => {
+  it('ideation -> generation -> validation -> done in one pass', async () => {
+    mockLLM([JSON.stringify(blueprint), JSON.stringify(stubQuestion('Easy'))]);
+    const phases: GenerationProgress['phase'][] = [];
+    const report = (patch: Partial<GenerationProgress>) => {
+      if (patch.phase) phases.push(patch.phase);
+    };
+    const validate = vi.fn(async () => {});
+
+    const outcome = await generateQuestion(config, [], validate, report);
+
+    expect(outcome.attempts).toBe(1);
+    expect(outcome.blueprint?.title).toBe('Sum of Positives');
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(callCount).toBe(2); // one ideation + one generation call
+    // de-duplicate consecutive repeats of the same phase
+    const seq = phases.filter((p, i) => p !== phases[i - 1]);
+    expect(seq).toEqual(['ideation', 'generating', 'validating', 'done']);
+  });
+
+  it('fix loop: a rejected validation regenerates, then passes', async () => {
+    mockLLM([
+      JSON.stringify(blueprint),
+      JSON.stringify(stubQuestion('Easy')),
+      JSON.stringify(stubQuestion('Easy')),
+    ]);
+    const phases: GenerationProgress['phase'][] = [];
+    const report = (patch: Partial<GenerationProgress>) => {
+      if (patch.phase) phases.push(patch.phase);
+    };
+    let validateCalls = 0;
+    const validate = vi.fn(async () => {
+      validateCalls++;
+      if (validateCalls === 1) throw new Error('hidden expectation wrong');
+    });
+
+    const outcome = await generateQuestion(config, [], validate, report);
+
+    expect(outcome.attempts).toBe(2);
+    expect(validate).toHaveBeenCalledTimes(2);
+    expect(callCount).toBe(3); // ideation + two generation attempts
+    const seq = phases.filter((p, i) => p !== phases[i - 1]);
+    expect(seq).toContain('fixing');
+    expect(seq[seq.length - 1]).toBe('done');
+    expect(seq[0]).toBe('ideation');
+  });
+
+  it('reports a failed ideation and throws after exhausting blueprint retries', async () => {
+    // Two malformed blueprints -> GenerationError, ideation marked failed.
+    mockLLM(['not json at all', 'still not json']);
+    const states: Partial<GenerationProgress> = {};
+    const report = (patch: Partial<GenerationProgress>) => Object.assign(states, patch);
+
+    await expect(generateQuestion(config, [], async () => {}, report)).rejects.toThrow(
+      /ideation failed/i,
+    );
+    expect(states.ideation).toBe('failed');
+    expect(states.phase).toBe('failed');
+  });
+
+  it('gives up after MAX_ATTEMPTS rejected validations', async () => {
+    mockLLM([
+      JSON.stringify(blueprint),
+      JSON.stringify(stubQuestion('Easy')),
+      JSON.stringify(stubQuestion('Easy')),
+      JSON.stringify(stubQuestion('Easy')),
+    ]);
+    const validate = vi.fn(async () => {
+      throw new Error('always wrong');
+    });
+
+    await expect(generateQuestion(config, [], validate, () => {})).rejects.toThrow(
+      /failed after 3 attempts/i,
+    );
+    expect(validate).toHaveBeenCalledTimes(3);
+  });
+});
+
+describe('generateQuestion — truncation & malformed JSON', () => {
+  // Ideation always succeeds; every generation response is the given content with
+  // the given finish_reason. Lets us exercise the output-management paths.
+  function stubGenerationResponses(generationContent: string, finishReason: string) {
+    callCount = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        const first = callCount === 0;
+        callCount++;
+        const content = first ? JSON.stringify(blueprint) : generationContent;
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content }, finish_reason: first ? 'stop' : finishReason }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        );
+      }),
+    );
+  }
+
+  it('discards truncated question JSON instead of accepting incomplete JSON', async () => {
+    stubGenerationResponses('{"title": "Trunc', 'length');
+    const validate = vi.fn(async () => {});
+    await expect(generateQuestion(config, [], validate, () => {})).rejects.toThrow(
+      /failed after 3 attempts/i,
+    );
+    // The truncated JSON was never parsed, accepted, or validated.
+    expect(validate).not.toHaveBeenCalled();
+  });
+
+  it('retries on malformed (non-JSON) generation output rather than crashing', async () => {
+    stubGenerationResponses('sorry, I cannot produce that right now', 'stop');
+    const validate = vi.fn(async () => {});
+    await expect(generateQuestion(config, [], validate, () => {})).rejects.toThrow(
+      /failed after 3 attempts/i,
+    );
+    expect(validate).not.toHaveBeenCalled();
+    expect(callCount).toBe(4); // ideation + 3 generation attempts
+  });
+});
+
+describe('generateQuestion — cancellation', () => {
+  // A fetch stub that stays "in flight" for 60ms and rejects early if the
+  // request's AbortSignal fires — mimics a slow LLM server being cancelled.
+  function mockSlowLLM(responses: string[]) {
+    let calls = 0;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        const signal = init?.signal;
+        await new Promise<void>((resolve, reject) => {
+          if (signal?.aborted) {
+            reject(signal.reason);
+            return;
+          }
+          const timer = setTimeout(resolve, 60);
+          signal?.addEventListener('abort', () => {
+            clearTimeout(timer);
+            reject(signal.reason);
+          });
+        });
+        const content = responses[Math.min(calls, responses.length - 1)];
+        calls++;
+        return new Response(JSON.stringify({ choices: [{ message: { content } }] }), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      }),
+    );
+    return () => calls;
+  }
+
+  it('throws immediately, making no LLM calls, when the signal is already aborted', async () => {
+    const getCalls = mockSlowLLM([JSON.stringify(blueprint)]);
+    const ac = new AbortController();
+    ac.abort();
+    const validate = vi.fn(async () => {});
+
+    await expect(generateQuestion(config, [], validate, () => {}, ac.signal)).rejects.toThrow(
+      /cancelled/i,
+    );
+    expect(getCalls()).toBe(0);
+    expect(validate).not.toHaveBeenCalled();
+  });
+
+  it('stops without retrying when aborted while a request is in flight', async () => {
+    const getCalls = mockSlowLLM([
+      JSON.stringify(blueprint),
+      JSON.stringify(stubQuestion('Easy')),
+    ]);
+    const ac = new AbortController();
+    const validate = vi.fn(async () => {});
+
+    const run = generateQuestion(config, [], validate, () => {}, ac.signal);
+    await new Promise((r) => setTimeout(r, 15)); // let the ideation call start
+    ac.abort();
+
+    await expect(run).rejects.toThrow(/cancelled/i);
+    expect(getCalls()).toBeLessThanOrEqual(1); // only the in-flight call, no retries
+    expect(validate).not.toHaveBeenCalled(); // never reached validation
+  });
+});

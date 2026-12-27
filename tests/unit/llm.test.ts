@@ -1,0 +1,183 @@
+import { describe, it, expect, vi, afterEach } from 'vitest';
+import { extractJson, callOpenAI, callAnthropic, LlmError, resolveBaseUrl } from '../../server/llm/providers.js';
+import { stubQuestion } from '../../server/llm/stub.js';
+import { generatedQuestionSchema } from '../../shared/schemas.js';
+import type { LlmSettings } from '../../shared/types.js';
+
+const baseSettings: LlmSettings = {
+  provider: 'openai',
+  host: '10.0.0.5',
+  port: '11434',
+  baseUrl: '',
+  model: 'test-model',
+  apiKey: '',
+  timeoutMs: 5000,
+  maxTokens: 1024,
+  temperature: 0.5,
+  reasoningEffort: '',
+};
+
+function mockFetchOnce(impl: (url: string, init?: RequestInit) => Promise<Response>) {
+  const fn = vi.fn(impl);
+  vi.stubGlobal('fetch', fn);
+  return fn;
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe('resolveBaseUrl', () => {
+  it('builds openai-style base with /v1', () => {
+    expect(resolveBaseUrl(baseSettings, 'openai')).toBe('http://10.0.0.5:11434/v1');
+  });
+  it('builds anthropic-style base without /v1', () => {
+    expect(resolveBaseUrl(baseSettings, 'anthropic')).toBe('http://10.0.0.5:11434');
+  });
+  it('prefers baseUrl override', () => {
+    expect(resolveBaseUrl({ ...baseSettings, baseUrl: 'http://x:1/y/' }, 'openai')).toBe('http://x:1/y');
+  });
+  it('throws a config error when no host/port is set', () => {
+    expect(() => resolveBaseUrl({ ...baseSettings, host: '', port: '' }, 'openai')).toThrow(LlmError);
+  });
+});
+
+describe('extractJson', () => {
+  it('extracts a plain object', () => {
+    expect(extractJson('{"a":1}')).toBe('{"a":1}');
+  });
+  it('strips markdown fences', () => {
+    expect(extractJson('```json\n{"a":1}\n```')).toBe('{"a":1}');
+  });
+  it('extracts an object embedded in prose', () => {
+    expect(extractJson('Sure! Here you go: {"a":1} hope that helps')).toBe('{"a":1}');
+  });
+  it('throws when there is no JSON', () => {
+    expect(() => extractJson('no json here')).toThrow(/no JSON object/);
+  });
+});
+
+describe('callOpenAI', () => {
+  it('posts to /chat/completions and reads choices[0].message.content', async () => {
+    const fetchMock = mockFetchOnce(async () =>
+      jsonResponse({ choices: [{ message: { content: '{"ok":true}' } }] }),
+    );
+    const out = await callOpenAI(baseSettings, [{ role: 'user', content: 'hi' }]);
+    expect(out).toBe('{"ok":true}');
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://10.0.0.5:11434/v1/chat/completions');
+    expect(init.method).toBe('POST');
+    const headers = init.headers as Record<string, string>;
+    expect(headers['Content-Type']).toBe('application/json');
+    expect(headers.Authorization).toBeUndefined(); // no key configured
+    const body = JSON.parse(init.body as string);
+    expect(body.model).toBe('test-model');
+    expect(body.max_tokens).toBe(1024);
+    expect(body.response_format).toEqual({ type: 'json_object' });
+  });
+
+  it('sends the Authorization header when a key is set', async () => {
+    const fetchMock = mockFetchOnce(async () =>
+      jsonResponse({ choices: [{ message: { content: 'x' } }] }),
+    );
+    await callOpenAI({ ...baseSettings, apiKey: 'secret123' }, [{ role: 'user', content: 'hi' }]);
+    const headers = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1]
+      .headers as Record<string, string>;
+    expect(headers.Authorization).toBe('Bearer secret123');
+  });
+
+  it('retries without /v1 on 404', async () => {
+    let calls = 0;
+    mockFetchOnce(async (url) => {
+      calls++;
+      if (url.endsWith('/v1/chat/completions')) return jsonResponse({ error: 'nf' }, 404);
+      return jsonResponse({ choices: [{ message: { content: 'fallback-ok' } }] });
+    });
+    const out = await callOpenAI(baseSettings, [{ role: 'user', content: 'hi' }]);
+    expect(out).toBe('fallback-ok');
+    expect(calls).toBe(2);
+  });
+
+  it('maps HTTP errors to LlmError(kind=http)', async () => {
+    mockFetchOnce(async () => jsonResponse({ error: 'boom' }, 500));
+    await expect(callOpenAI(baseSettings, [{ role: 'user', content: 'hi' }])).rejects.toMatchObject({
+      kind: 'http',
+    });
+  });
+
+  it('maps connection failures to LlmError(kind=unreachable)', async () => {
+    mockFetchOnce(async () => {
+      throw new TypeError('fetch failed');
+    });
+    await expect(callOpenAI(baseSettings, [{ role: 'user', content: 'hi' }])).rejects.toMatchObject({
+      kind: 'unreachable',
+    });
+  });
+
+  it('maps timeouts to LlmError(kind=timeout)', async () => {
+    mockFetchOnce(async (_url, init) => {
+      // Simulate an aborted request (what AbortSignal.timeout produces).
+      const err = new Error('This operation was aborted');
+      err.name = 'TimeoutError';
+      throw err;
+    });
+    await expect(callOpenAI(baseSettings, [{ role: 'user', content: 'hi' }])).rejects.toMatchObject({
+      kind: 'timeout',
+    });
+  });
+});
+
+describe('callAnthropic', () => {
+  it('posts to /v1/messages with anthropic headers', async () => {
+    const fetchMock = mockFetchOnce(async () =>
+      jsonResponse({ content: [{ type: 'text', text: '{"ok":1}' }] }),
+    );
+    const out = await callAnthropic(
+      { ...baseSettings, provider: 'anthropic', apiKey: 'k' },
+      [
+        { role: 'system', content: 'sys' },
+        { role: 'user', content: 'hi' },
+      ],
+    );
+    expect(out).toBe('{"ok":1}');
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe('http://10.0.0.5:11434/v1/messages');
+    const headers = init.headers as Record<string, string>;
+    expect(headers['x-api-key']).toBe('k');
+    expect(headers['anthropic-version']).toBe('2023-06-01');
+    const body = JSON.parse(init.body as string);
+    expect(body.system).toBe('sys');
+    expect(body.messages).toEqual([{ role: 'user', content: 'hi' }]);
+    expect(body.max_tokens).toBe(1024);
+  });
+});
+
+describe('stub fixtures', () => {
+  it('all three difficulties validate against the strict question schema', () => {
+    for (const d of ['Easy', 'Medium', 'Hard'] as const) {
+      const raw = stubQuestion(d);
+      const parsed = generatedQuestionSchema.parse(raw);
+      expect(parsed.difficulty).toBe(d);
+      expect(parsed.visible_test_cases.length).toBeGreaterThanOrEqual(1);
+      expect(parsed.hidden_test_cases.length).toBeGreaterThanOrEqual(5);
+      expect(parsed.buggy_starter_code).toContain('int main');
+      expect(parsed.reference_solution).toContain('int main');
+      // starter must not contain bug-hint comments
+      expect(parsed.buggy_starter_code).not.toMatch(/bug|fix me|todo/i);
+    }
+  });
+
+  it('Easy fixture: starter differs from reference and has an edge-category hidden test', () => {
+    const raw = stubQuestion('Easy');
+    expect(raw.buggy_starter_code).not.toBe(raw.reference_solution);
+    expect(raw.hidden_test_cases.some((t) => t.category === 'boundary')).toBe(true);
+    expect(raw.hidden_test_cases.some((t) => t.category === 'large')).toBe(true);
+  });
+});
