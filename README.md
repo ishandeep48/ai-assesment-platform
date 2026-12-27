@@ -30,6 +30,9 @@ Dark is the default identity; the light theme gets the same care.
 ![Workbench in the dark theme](docs/screenshots/workbench-dark.png)
 *The workbench — problem brief, Monaco editor with the fix applied, 2/2 visible tests passing.*
 
+![Workbench with the AI assistant pane open](docs/screenshots/workbench-assistant-dark.png)
+*The AI-assistant pane open beside the editor — reference answers while you fix, never the fix itself.*
+
 ![Results in the dark theme](docs/screenshots/results-dark.png)
 *Results — the score breakdown and the start of the 12-section report.*
 
