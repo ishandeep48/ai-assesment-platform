@@ -1,8 +1,41 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api } from '../api';
 import type { AssessmentView } from '@shared/types';
 import { ErrorNote } from '../App';
+
+/**
+ * Copy text to the clipboard on any OS/browser. Tries the modern Clipboard API
+ * first (needs a secure context — localhost or https, which is how the app is
+ * served), then falls back to a hidden textarea + execCommand so it still works
+ * over plain-HTTP LAN addresses or in older browsers.
+ */
+async function copyToClipboard(text: string): Promise<boolean> {
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      /* fall through to the legacy path */
+    }
+  }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.top = '0';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 export default function Results() {
   const { id } = useParams<{ id: string }>();
@@ -10,6 +43,8 @@ export default function Results() {
   const [view, setView] = useState<AssessmentView | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copying' | 'ok' | 'fail'>('idle');
+  const copyTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     if (!id) return;
@@ -37,6 +72,21 @@ export default function Results() {
       if (timer) window.clearTimeout(timer);
     };
   }, [id]);
+
+  async function copyReport() {
+    if (!id || copyState === 'copying') return;
+    if (copyTimer.current) window.clearTimeout(copyTimer.current);
+    setCopyState('copying');
+    try {
+      const res = await fetch(api.reportUrl(id));
+      if (!res.ok) throw new Error('report fetch failed');
+      const markdown = await res.text();
+      setCopyState((await copyToClipboard(markdown)) ? 'ok' : 'fail');
+    } catch {
+      setCopyState('fail');
+    }
+    copyTimer.current = window.setTimeout(() => setCopyState('idle'), 2500);
+  }
 
   if (!view && !error) {
     return (
@@ -112,15 +162,34 @@ export default function Results() {
             allowed
           </p>
         </div>
-        {reportAvailable ? (
-          <a className="btn btn-primary" href={api.reportUrl(view.id)} download>
-            Download Markdown report
-          </a>
-        ) : (
-          <button type="button" className="btn btn-primary" disabled title="Available once evaluation completes">
-            Download Markdown report
-          </button>
-        )}
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {reportAvailable ? (
+            <>
+              <a className="btn btn-primary" href={api.reportUrl(view.id)} download>
+                Download Markdown report
+              </a>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => void copyReport()}
+                disabled={copyState === 'copying'}
+                aria-live="polite"
+              >
+                {copyState === 'copying'
+                  ? 'Copying…'
+                  : copyState === 'ok'
+                    ? 'Copied!'
+                    : copyState === 'fail'
+                      ? 'Copy failed'
+                      : 'Copy Markdown'}
+              </button>
+            </>
+          ) : (
+            <button type="button" className="btn btn-primary" disabled title="Available once evaluation completes">
+              Download Markdown report
+            </button>
+          )}
+        </div>
       </div>
 
       <ErrorNote error={error} />
