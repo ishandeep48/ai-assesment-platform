@@ -110,9 +110,10 @@ loudly in this state — the platform never pretends a question was validated.
 - **Submitted code & history:** stored locally in SQLite (`data/app.db`). Snapshots,
   events, test runs, scores, and reports are local artifacts; nothing is uploaded.
 - **The LLM server:** the only outbound network calls the platform makes are to the
-  user-configured LLM endpoint (question generation + connection test). The request
-  contains the prompt and the user's settings (minus nothing) — treat your LLM server's
-  trust level accordingly.
+  user-configured LLM endpoint (question generation, connection test, and AI-assistant
+  turns). Requests carry the prompt and the user's settings; an assistant turn additionally
+  includes the candidate's own code and the chat history. Treat your LLM server's trust
+  level accordingly.
 
 ## Resource limits (defaults)
 

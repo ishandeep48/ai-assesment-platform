@@ -100,7 +100,7 @@ describe.skipIf(!hasSandbox)('AI assistant (stub LLM + real sandbox)', () => {
     expect(JSON.parse(ev!.payload_json)).toEqual({ blocked: false });
   });
 
-  it('fails closed when the guard blocks (injected guard)', async () => {
+  it('blocks the reply when the guard returns BLOCK (injected guard)', async () => {
     const r = await askAssistant(idA, 'what is the bug?', 'int main() {}', async () => 'BLOCK');
     expect(r.blocked).toBe(true);
     expect(r.reply).toBe(REFUSAL_TEXT);

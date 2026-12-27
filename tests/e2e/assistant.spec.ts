@@ -7,7 +7,7 @@ import fs from 'node:fs';
  * assistant usage stats. The blocked path is covered by the integration suite
  * (the stub provider never trips the guard on its own).
  */
-test('AI assistant: gated pane, chat reply, report usage stats', async ({ page }) => {
+test('AI assistant: gated pane, chat reply, report usage stats', async ({ page, context }) => {
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Assessments' })).toBeVisible();
 
@@ -27,7 +27,9 @@ test('AI assistant: gated pane, chat reply, report usage stats', async ({ page }
   await expect(toggle).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-expanded', 'false');
   await toggle.click();
-  await expect(page.getByText(/cannot see hidden tests or the solution/)).toBeVisible();
+  await expect(
+    page.getByText(/cannot see hidden tests or the reference solution/),
+  ).toBeVisible();
   await expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
   // --- chat round-trip: the stub reply is deterministic ---
@@ -53,6 +55,16 @@ test('AI assistant: gated pane, chat reply, report usage stats', async ({ page }
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Submit' }).click();
   await expect(page.getByRole('heading', { name: /Results —/ })).toBeVisible({ timeout: 90_000 });
+
+  // --- the copy button puts the report markdown on the clipboard ---
+  const origin = new URL(page.url()).origin;
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'], { origin });
+  const copyBtn = page.getByRole('button', { name: 'Copy Markdown' });
+  await expect(copyBtn).toBeVisible();
+  await copyBtn.click();
+  await expect(page.getByRole('button', { name: 'Copied!' })).toBeVisible({ timeout: 10_000 });
+  const clip = await page.evaluate(() => navigator.clipboard.readText());
+  expect(clip.length).toBeGreaterThan(200);
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
