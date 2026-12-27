@@ -1,0 +1,102 @@
+import { z } from 'zod';
+import { DEFAULT_CONFIG, DEFAULT_LLM_SETTINGS } from './types.js';
+
+const testCategorySchema = z.enum([
+  'normal',
+  'boundary',
+  'empty',
+  'duplicates',
+  'large',
+  'negative',
+  'random',
+]);
+
+export const generatedTestCaseSchema = z.object({
+  input: z.string(),
+  expected_output: z.string(),
+  category: testCategorySchema.optional().default('normal'),
+});
+
+/**
+ * Strict schema for the 17-field question JSON produced by the LLM.
+ * Field names mirror the spec; snake_case is what we ask the model for.
+ */
+export const generatedQuestionSchema = z.object({
+  title: z.string().min(3),
+  problem_statement: z.string().min(20),
+  input_format: z.string().min(3),
+  output_format: z.string().min(3),
+  constraints: z.string().min(3),
+  expected_behaviour: z.string().min(10),
+  buggy_starter_code: z.string().min(20),
+  intended_approach: z.string().min(10),
+  reference_solution: z.string().min(20),
+  visible_test_cases: z.array(generatedTestCaseSchema).min(1),
+  hidden_test_cases: z.array(generatedTestCaseSchema).min(1),
+  bug_explanations: z
+    .array(z.object({ description: z.string().min(5), fix: z.string().min(5) }))
+    .min(1),
+  difficulty: z.enum(['Easy', 'Medium', 'Hard']),
+  topic: z.string().min(2),
+  expected_time_complexity: z.string().min(2),
+  expected_space_complexity: z.string().min(2),
+});
+
+export type GeneratedQuestionRaw = z.infer<typeof generatedQuestionSchema>;
+
+/**
+ * Stage-1 "ideation" output: the question's CONCEPT only — no code, no tests.
+ * Stage 2 realizes exactly this blueprint as a full question.
+ */
+export const blueprintSchema = z.object({
+  title: z.string().min(3),
+  topic: z.string().min(2),
+  problem_idea: z.string().min(20),
+  intended_approach: z.string().min(10),
+  bug_nature: z.string().min(10),
+  difficulty: z.enum(['Easy', 'Medium', 'Hard']),
+});
+
+export type QuestionBlueprint = z.infer<typeof blueprintSchema>;
+
+export const assessmentConfigSchema = z.object({
+  difficulty: z.enum(['Easy', 'Medium', 'Hard']).default(DEFAULT_CONFIG.difficulty),
+  language: z.literal('cpp17').default('cpp17'),
+  topic: z.string().min(1).default(DEFAULT_CONFIG.topic),
+  visibleCount: z.number().int().min(1).max(10).default(DEFAULT_CONFIG.visibleCount),
+  hiddenCount: z.number().int().min(5).max(10).default(DEFAULT_CONFIG.hiddenCount),
+  durationMin: z.number().int().min(5).max(120).default(DEFAULT_CONFIG.durationMin),
+  maxAttempts: z.number().int().min(1).max(5).default(DEFAULT_CONFIG.maxAttempts),
+  hintsEnabled: z.boolean().default(DEFAULT_CONFIG.hintsEnabled),
+  aiAssistanceEnabled: z.boolean().default(DEFAULT_CONFIG.aiAssistanceEnabled),
+  revealHiddenAfter: z.boolean().default(DEFAULT_CONFIG.revealHiddenAfter),
+});
+
+export const llmSettingsSchema = z.object({
+  provider: z.enum(['openai', 'anthropic', 'stub']),
+  host: z.string(),
+  port: z.string(),
+  baseUrl: z.string(),
+  model: z.string(),
+  apiKey: z.string(),
+  timeoutMs: z.number().int().min(5000).max(600000),
+  maxTokens: z.number().int().min(256).max(64000),
+  temperature: z.number().min(0).max(2),
+  reasoningEffort: z.string(),
+});
+
+/** What the frontend may see about LLM settings (never the raw key). */
+export const publicLlmSettingsSchema = llmSettingsSchema
+  .omit({ apiKey: true })
+  .extend({ apiKeySet: z.boolean() });
+
+export type AssessmentConfigInput = z.input<typeof assessmentConfigSchema>;
+export type PublicLlmSettings = z.infer<typeof publicLlmSettingsSchema>;
+
+export function parseConfig(input: unknown) {
+  return assessmentConfigSchema.parse(input ?? {});
+}
+
+export function parseLlmSettings(input: unknown) {
+  return llmSettingsSchema.parse({ ...DEFAULT_LLM_SETTINGS, ...(input as object) });
+}
