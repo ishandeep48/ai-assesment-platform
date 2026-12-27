@@ -33,7 +33,7 @@ import fs from 'node:fs';
 import { initDb, closeDb } from './db.js';
 import { seedSettingsFromEnv, getLlmSettings, updateLlmSettings, publicLlmSettings, getAppSettings, updateAppSettings } from './settings.js';
 import { probeBackends, getSandboxStatus, SandboxUnavailableError } from './sandbox/index.js';
-import { createAssessment, startAssessment, saveCode, resetCode, runVisibleTestsAsync, submitAssessment, finishAssessment, requestHint, retryGeneration, cancelGeneration, getAssessmentView, listAssessments, getActiveAssessmentId, getReport, startTimer } from './assessments.js';
+import { createAssessment, startAssessment, saveCode, resetCode, runVisibleTestsAsync, submitAssessment, finishAssessment, requestHint, retryGeneration, cancelGeneration, getAssessmentView, listAssessments, getActiveAssessmentId, getReport, startTimer, clearAccountData } from './assessments.js';
 import { getAnalytics } from './analytics.js';
 import { callOpenAI, callAnthropic, listModels, LlmError } from './llm/providers.js';
 import { GenerationError } from './llm/index.js';
@@ -145,6 +145,14 @@ app.post(
   wrap((req, res) => {
     const id = createAssessment(req.body);
     res.status(201).json({ id });
+  }),
+);
+
+app.delete(
+  '/api/account/data',
+  wrap((_req, res) => {
+    const deleted = clearAccountData();
+    res.json({ deleted });
   }),
 );
 

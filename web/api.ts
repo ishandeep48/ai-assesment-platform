@@ -105,6 +105,8 @@ export const api = {
       body: JSON.stringify(body ?? {}),
     }),
 
+  clearAccountData: () => http<{ deleted: number }>('/api/account/data', { method: 'DELETE' }),
+
   sandboxStatus: () => http<SandboxStatusView>('/api/sandbox/status'),
   reprobeSandbox: () => http<SandboxStatusView>('/api/sandbox/reprobe', { method: 'POST' }),
 

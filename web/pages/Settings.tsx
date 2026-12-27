@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api, type SettingsView, type SandboxStatusView } from '../api';
-import { ErrorNote } from '../App';
+import { ConfirmDialog, ErrorNote } from '../App';
 
 interface LlmForm {
   provider: 'openai' | 'anthropic' | 'stub';
@@ -33,6 +33,9 @@ export default function Settings() {
   const [customModel, setCustomModel] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [clearOpen, setClearOpen] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [cleared, setCleared] = useState<number | null>(null);
 
   useEffect(() => {
     api
@@ -571,8 +574,72 @@ export default function Settings() {
               </button>
             </div>
           </div>
+
+          <div className="card" style={{ marginTop: 16 }}>
+            <div className="section-title" style={{ marginTop: 0 }}>
+              Account data
+            </div>
+            <p className="hint" style={{ marginTop: 0 }}>
+              Permanently deletes every assessment, generated question, test run, code snapshot,
+              score, assistant chat, and event from local storage. Your LLM settings, scoring
+              policy, and theme are kept.
+            </p>
+            <div style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={clearing}
+                onClick={() => setClearOpen(true)}
+              >
+                {clearing ? 'Clearing…' : 'Clear account data'}
+              </button>
+            </div>
+            {cleared !== null && (
+              <div className="banner banner-ok" role="status" style={{ margin: '12px 0 0' }}>
+                <div className="banner-body">
+                  Account data cleared
+                  {cleared > 0
+                    ? ` — ${cleared} assessment${cleared === 1 ? '' : 's'} removed.`
+                    : ' — nothing was stored.'}
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
+
+      <ConfirmDialog
+        open={clearOpen}
+        title="Clear account data?"
+        body={
+          <>
+            This permanently deletes all assessments, questions, test runs, snapshots, scores,
+            assistant chats, and events. LLM settings and theme are kept.{' '}
+            <strong>This cannot be undone.</strong>
+          </>
+        }
+        confirmLabel={clearing ? 'Clearing…' : 'Delete everything'}
+        danger
+        onConfirm={() => {
+          if (clearing) return;
+          setClearing(true);
+          setError(null);
+          api
+            .clearAccountData()
+            .then((r) => {
+              setCleared(r.deleted);
+              setClearOpen(false);
+              // leftover from the retired sidebar — purge it with the rest
+              localStorage.removeItem('dap-sidebar-collapsed');
+            })
+            .catch((e) => {
+              setError(e);
+              setClearOpen(false);
+            })
+            .finally(() => setClearing(false));
+        }}
+        onCancel={() => setClearOpen(false)}
+      />
     </div>
   );
 }

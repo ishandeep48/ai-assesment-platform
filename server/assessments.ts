@@ -151,6 +151,19 @@ export function getRuns(assessmentId: string, kind?: 'visible' | 'hidden'): RunR
 // Creation + generation pipeline
 // ---------------------------------------------------------------------------
 
+/**
+ * Wipe every assessment and everything hanging off it — questions, tests,
+ * runs, snapshots, events and assistant chats all cascade (ON DELETE CASCADE,
+ * PRAGMA foreign_keys is ON). Server configuration (LLM + app settings) is
+ * deliberately kept: it is platform config, not account data. Returns the
+ * number of assessments that were removed.
+ */
+export function clearAccountData(): number {
+  const before = queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM assessments');
+  getDb().prepare('DELETE FROM assessments').run();
+  return before?.n ?? 0;
+}
+
 export function createAssessment(configInput: unknown): string {
   const config = parseConfig(configInput);
   const db = getDb();
