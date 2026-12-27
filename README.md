@@ -177,4 +177,4 @@ quality is left to the report's ChatGPT evaluator.
 
 ## License
 
-MIT © 2026 [Ishandeep48](https://github.com/Ishandeep48) — see [LICENSE](LICENSE).
+MIT © 2026 [ishandeep48](https://github.com/ishandeep48) — see [LICENSE](LICENSE).
