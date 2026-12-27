@@ -35,13 +35,18 @@ light theme is included, and all motion honours `prefers-reduced-motion`.
   opt-in insecure fallback (loudly flagged). Boundaries: [`docs/SECURITY.md`](docs/SECURITY.md).
 - **Timed loop** — run visible tests as often as you like, reset to starter, progressive
   hints (each costs points), multi-attempt revise & resubmit, auto-submit on timeout.
-- **AI assistant (optional, per assessment)** — a read-only chat that can explain your code
-  and answer C++ syntax questions, but is **forbidden from revealing the bug, the correct
-  logic, or the fix** (strict prompt + fail-closed guard classifier). It never sees the
-  reference solution or hidden tests, and its usage is recorded in the report.
-- **Report** — 12-section Markdown: work history with diffs, test history, results,
+- **AI assistant (optional, per assessment)** — a read-only **C++ reference** that answers syntax,
+  standard-library, algorithm and error-message questions and neutrally explains what your code does —
+  but it will **never help you reason toward the bug, and never reveal, identify, confirm, or point out
+  the bug, its location, or the fix**, and never hands over a complete solution. A **context-aware
+  guard** reviews every reply against the candidate's actual code and the problem (it never sees the
+  secrets) and blocks any draft that gives the answer away or coaches you toward it. It never sees the
+  reference solution or hidden tests, the model's internal reasoning never appears in the chat, and its
+  usage is recorded in the report.
+- **Report** — a 12-section Markdown document: work history with diffs, test history, results,
   scoring breakdown, reference solution + bug analysis, AI-assistant usage stats, and an
-  evaluator system prompt for ChatGPT.
+  evaluator system prompt for ChatGPT — **download it as a file or copy it to your clipboard**
+  with one click (the copy button works on Windows and Linux, in any mainstream browser).
 - **Question history** — a filterable archive of every generated challenge (search by title or
   topic, filter by difficulty and status) alongside the score you earned on each.
 - **Performance analytics** — a deep-dive dashboard aggregated server-side from your history:
