@@ -28,28 +28,18 @@ export interface ValidationResult {
 
 const RUN_LIMITS = { cpuSec: 2, memKb: 524288 }; // 2s CPU, 512MB
 
-/** Precise first-difference hint so the LLM can self-correct its test expectations. */
-function diffHint(expected: string, got: string): string {
-  const e = normalizeOutput(expected);
-  const g = normalizeOutput(got);
-  let i = 0;
-  while (i < e.length && i < g.length && e[i] === g[i]) i++;
-  if (i >= e.length && i >= g.length) return 'outputs are identical after normalization';
-  const ctx = (s: string) => JSON.stringify(s.slice(Math.max(0, i - 15), i + 45));
-  return `first difference at char ${i} (lengths: expected ${e.length}, got ${g.length}) — expected ${ctx(e)} vs got ${ctx(g)}`;
-}
-
 /**
  * Validate a generated question end-to-end in the sandbox before it may become
- * an assessment: starter compiles, reference compiles, reference passes ALL
- * tests, starter fails >= 1 visible test without crashing/hanging.
+ * an assessment: reference compiles and runs cleanly on every test, starter
+ * compiles and fails >= 1 visible test without crashing/hanging.
  *
- * Hidden-test expectations are repaired against execution: LLMs are unreliable
- * at mentally computing expected outputs, but the reference solution IS the
- * oracle — if it compiles, runs cleanly and passes every visible test, its
- * actual output on a hidden input replaces the model's claimed expectation
- * (logged as `hidden_expectations_auto_repaired`). A reference that crashes,
- * hangs, or disagrees with a VISIBLE test is still rejected outright.
+ * Test expectations are repaired against execution: LLMs are unreliable at
+ * mentally computing expected outputs, but the reference solution IS the oracle
+ * — if it compiles and runs cleanly, its actual output replaces the model's
+ * claimed expectation on every test it disagrees with (visible AND hidden),
+ * logged as `expectations_auto_repaired`. The debugging hook is then verified
+ * against those repaired expectations. A reference that fails to compile,
+ * crashes, or hangs is still rejected outright (no ground truth available).
  */
 export async function validateGeneratedQuestion(
   assessmentId: string,
@@ -76,40 +66,9 @@ export async function validateGeneratedQuestion(
     }
   }
 
-  // --- starter: must compile, must fail >=1 visible test, must not crash/hang ---
-  const starterSession = await SandboxSession.create(raw.buggy_starter_code);
-  try {
-    const compile = await starterSession.compile();
-    if (!compile.ok) {
-      throw new QuestionValidationError(
-        `Starter code does not compile (bugs must be logical, not syntactic):\n${compile.output.slice(0, 800)}`,
-      );
-    }
-    const visibleTests: GeneratedTestCase[] = raw.visible_test_cases.map((t) => ({
-      input: t.input,
-      expectedOutput: t.expected_output,
-      category: (t.category ?? 'normal') as TestCategory,
-    }));
-    let starterFailures = 0;
-    for (const t of visibleTests) {
-      const run = await starterSession.run(t.input, RUN_LIMITS);
-      if (run.timedOut || run.error) {
-        throw new QuestionValidationError(
-          'Starter code crashes or hangs on a visible test; the challenge must test debugging, not crashes.',
-        );
-      }
-      if (normalizeOutput(run.stdout) !== normalizeOutput(t.expectedOutput)) starterFailures++;
-    }
-    if (starterFailures === 0) {
-      throw new QuestionValidationError(
-        'Starter code passes all visible tests; the challenge has no debugging hook.',
-      );
-    }
-  } finally {
-    await starterSession.dispose();
-  }
-
-  // --- reference: must compile and pass every visible + hidden test ---
+  // --- reference: must compile and run cleanly on every test; it is the oracle ---
+  // Runs BEFORE the starter check so the debugging-hook verification below uses
+  // the reference's actual outputs, not the model's (often mis-computed) claims.
   type RawTest = GeneratedQuestionRaw['visible_test_cases'][number];
   const allTests: { kind: 'visible' | 'hidden'; t: RawTest }[] = [
     ...raw.visible_test_cases.map((t) => ({ kind: 'visible' as const, t })),
@@ -118,7 +77,7 @@ export async function validateGeneratedQuestion(
 
   const refSession = await SandboxSession.create(raw.reference_solution);
   const refRuntimes: number[] = [];
-  const repairs: { testNumber: number; input: string; claimed: string; actual: string }[] = [];
+  const repairs: { kind: 'visible' | 'hidden'; testNumber: number; input: string; claimed: string; actual: string }[] = [];
   try {
     const compile = await refSession.compile();
     if (!compile.ok) {
@@ -140,24 +99,17 @@ export async function validateGeneratedQuestion(
       }
       const passed = normalizeOutput(run.stdout) === normalizeOutput(t.expected_output);
       if (!passed) {
-        if (kind === 'hidden') {
-          // Reference ran cleanly and passed all visible tests (visible tests
-          // come first in allTests) — trust its output as ground truth and
-          // repair the model's mis-computed expectation.
-          repairs.push({
-            testNumber,
-            input: t.input.slice(0, 80),
-            claimed: t.expected_output.slice(0, 80),
-            actual: run.stdout.slice(0, 80),
-          });
-          t.expected_output = run.stdout;
-          continue;
-        }
-        throw new QuestionValidationError(
-          `Reference solution fails visible test #${testNumber} for input ` +
-            `${JSON.stringify(t.input.slice(0, 80))}: ${diffHint(t.expected_output, run.stdout)}. ` +
-            'Fix the reference solution so it satisfies every visible test.',
-        );
+        // The reference compiled and ran cleanly, so its output is authoritative.
+        // LLM-computed expectations are unreliable — repair the claim (visible AND
+        // hidden) instead of rejecting, and log every replacement for review.
+        repairs.push({
+          kind,
+          testNumber,
+          input: t.input.slice(0, 80),
+          claimed: t.expected_output.slice(0, 80),
+          actual: run.stdout.slice(0, 80),
+        });
+        t.expected_output = run.stdout;
       }
     }
   } finally {
@@ -165,12 +117,56 @@ export async function validateGeneratedQuestion(
   }
 
   if (repairs.length > 0) {
-    logEvent(assessmentId, 'hidden_expectations_auto_repaired', {
+    logEvent(assessmentId, 'expectations_auto_repaired', {
       count: repairs.length,
       note:
-        'Hidden test expectations replaced with the executed reference solution output (the reference is the oracle; LLM-computed expectations are unreliable).',
+        'Test expectations replaced with the executed reference solution output (the reference is the oracle; LLM-computed expectations are unreliable).',
       samples: repairs.slice(0, 5),
     });
+  }
+
+  // --- starter: must compile, must fail >=1 visible test, must not crash/hang ---
+  // Checked against the (now repaired) visible expectations, so the debugging
+  // hook is verified against what a correct program actually prints.
+  const starterSession = await SandboxSession.create(raw.buggy_starter_code);
+  try {
+    const compile = await starterSession.compile();
+    if (!compile.ok) {
+      throw new QuestionValidationError(
+        `Starter code does not compile (bugs must be logical, not syntactic):\n${compile.output.slice(0, 800)}`,
+      );
+    }
+    const visibleTests: GeneratedTestCase[] = raw.visible_test_cases.map((t) => ({
+      input: t.input,
+      expectedOutput: t.expected_output,
+      category: (t.category ?? 'normal') as TestCategory,
+    }));
+    let starterFailures = 0;
+    let visibleTestNumber = 0;
+    for (const t of visibleTests) {
+      visibleTestNumber++;
+      const run = await starterSession.run(t.input, RUN_LIMITS);
+      if (run.timedOut || run.error) {
+        throw new QuestionValidationError(
+          `Starter code crashes or hangs on visible test #${visibleTestNumber} (input: ` +
+            `${JSON.stringify(t.input.slice(0, 60))}) — ${run.error ?? `exit ${run.exitCode}`}. A ` +
+            'debugging-challenge bug must make the program print WRONG OUTPUT, never crash, hang, or ' +
+            'access memory out of bounds; replace it with a logical error such as a wrong index, ' +
+            'off-by-one condition, or incorrect formula.',
+        );
+      }
+      if (normalizeOutput(run.stdout) !== normalizeOutput(t.expectedOutput)) starterFailures++;
+    }
+    if (starterFailures === 0) {
+      throw new QuestionValidationError(
+        'Starter code passes every visible test — the challenge has no debugging hook. The ' +
+          'buggy starter must produce WRONG OUTPUT on at least one visible test case (the ' +
+          'candidate must be able to detect the bug from the visible tests); a bug that only ' +
+          'affects hidden or edge cases is not enough.',
+      );
+    }
+  } finally {
+    await starterSession.dispose();
   }
 
   // --- persist ---

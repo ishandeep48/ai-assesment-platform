@@ -235,7 +235,7 @@ export interface AnalyticsView {
 export type EventType =
   | 'assessment_started'
   | 'question_generated'
-  | 'hidden_expectations_auto_repaired'
+  | 'expectations_auto_repaired'
   | 'question_validation_failed'
   | 'generation_failed'
   | 'generation_retry'
