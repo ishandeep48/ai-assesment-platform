@@ -20,6 +20,25 @@ itself is a resizable three-panel IDE — problem brief on the left, Monaco edit
 test/output panel in the center, and an optional AI-assistant pane on the right. A refined
 light theme is included, and all motion honours `prefers-reduced-motion`.
 
+## Screenshots
+
+Dark is the default identity; the light theme gets the same care.
+
+![Landing page in the dark theme](docs/screenshots/landing-dark.png)
+*The landing page — the pitch, the end-to-end loop, and the assistant's ground rules.*
+
+![Workbench in the dark theme](docs/screenshots/workbench-dark.png)
+*The workbench — problem brief, Monaco editor with the fix applied, 2/2 visible tests passing.*
+
+![Results in the dark theme](docs/screenshots/results-dark.png)
+*Results — the score breakdown and the start of the 12-section report.*
+
+![Dashboard in the dark theme](docs/screenshots/dashboard-dark.png)
+*Dashboard — assessments in flight and completed.*
+
+![Landing page in the light theme](docs/screenshots/landing-light.png)
+*The same landing page in the light theme.*
+
 ## What it does
 
 - **Question generation** — a three-stage pipeline on your LLM (OpenAI- or Anthropic-compatible,
