@@ -11,9 +11,11 @@ Everything runs on your machine — no cloud, no accounts, no telemetry.
 
 A dark-first **developer workstation** (Linear / Vercel / Raycast inspired): deep-charcoal
 surfaces, one electric-violet accent used sparingly, and Inter + JetBrains Mono
-**self-hosted locally** (no CDN, works offline). A collapsible sidebar drives navigation —
-Dashboard, the assessment flow (configure → workbench → results), a filterable **Question
-History**, a **Performance** analytics dashboard, and Settings. The assessment workspace
+**self-hosted locally** (no CDN, works offline). A motion landing page lives at `/`; the app
+itself sits behind a sticky frosted-glass **top navbar** — Dashboard (`/app`), the assessment
+flow (configure → workbench → results), a filterable **Question History**, a **Performance**
+analytics dashboard, and Settings — with the legacy URLs (`/new`, `/history`, `/analytics`,
+`/settings`, `/assessment/:id`, `/results/:id`) redirected into `/app/*`. The assessment workspace
 itself is a resizable three-panel IDE — problem brief on the left, Monaco editor over a
 test/output panel in the center, and an optional AI-assistant pane on the right. A refined
 light theme is included, and all motion honours `prefers-reduced-motion`.

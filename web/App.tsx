@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import {
   LayoutDashboard,
   // Sparkles, // Practice panel (commented out below)
@@ -8,17 +8,11 @@ import {
   History,
   BarChart3,
   Settings as SettingsIcon,
-  ChevronLeft,
-  ChevronRight,
-  Sun,
-  Moon,
-  ShieldCheck,
-  ShieldAlert,
-  ShieldQuestion,
 } from 'lucide-react';
-import { api, type SandboxStatusView } from './api';
+import { ThemeToggle, SandboxChip } from './chrome';
 import type { VisibleTestResult } from '@shared/types';
 import Dashboard from './pages/Dashboard';
+import Landing from './pages/Landing';
 import NewAssessment from './pages/NewAssessment';
 import Workbench from './pages/Workbench';
 import Results from './pages/Results';
@@ -27,80 +21,6 @@ import Performance from './pages/Performance';
 import Settings from './pages/Settings';
 
 // ---------- shared components ----------
-
-export function ThemeToggle() {
-  const [theme, setTheme] = useState<'light' | 'dark'>(
-    () => (document.documentElement.dataset.theme as 'light' | 'dark') || 'dark',
-  );
-  const toggle = () => {
-    const next = theme === 'dark' ? 'light' : 'dark';
-    setTheme(next);
-    document.documentElement.dataset.theme = next;
-    localStorage.setItem('dap-theme', next);
-  };
-  return (
-    <button
-      type="button"
-      className="icon-btn"
-      onClick={toggle}
-      aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
-      title={theme === 'dark' ? 'Light theme' : 'Dark theme'}
-    >
-      {theme === 'dark' ? <Sun size={16} aria-hidden="true" /> : <Moon size={16} aria-hidden="true" />}
-    </button>
-  );
-}
-
-export function SandboxChip() {
-  const [status, setStatus] = useState<SandboxStatusView | null>(null);
-  const [failed, setFailed] = useState(false);
-  useEffect(() => {
-    api
-      .sandboxStatus()
-      .then(setStatus)
-      .catch(() => setFailed(true));
-  }, []);
-  if (!status) {
-    // Unknown is not failed: show a neutral pill once we know the fetch failed.
-    if (!failed) return null;
-    return (
-      <span
-        className="pill"
-        role="img"
-        aria-label="Sandbox status unknown"
-        title="Sandbox status could not be loaded"
-      >
-        <ShieldQuestion size={13} aria-hidden="true" />
-        <span className="chip-text" aria-hidden="true">
-          sandbox ?
-        </span>
-      </span>
-    );
-  }
-  const tier = status.tier;
-  const cls =
-    tier === 'strong' || tier === 'moderate' ? 'pill pill-accent' : tier === 'weak' ? 'pill pill-warn' : 'pill pill-danger';
-  const label =
-    tier == null
-      ? 'No sandbox'
-      : tier === 'weak'
-        ? 'Insecure sandbox'
-        : `${status.active} sandbox`;
-  const Icon = tier === 'weak' || tier == null ? ShieldAlert : ShieldCheck;
-  return (
-    <span
-      className={cls}
-      role="img"
-      aria-label={label}
-      title={status.description || status.lastError || 'Code execution sandbox unavailable'}
-    >
-      <Icon size={13} aria-hidden="true" />
-      <span className="chip-text" aria-hidden="true">
-        {label}
-      </span>
-    </span>
-  );
-}
 
 export function TestStrip({ results }: { results: VisibleTestResult[] }) {
   const passed = results.filter((r) => r.passed).length;
@@ -225,117 +145,151 @@ export function ErrorNote({ error }: { error: unknown }) {
 
 // ---------- sidebar ----------
 
-const NAV: { to?: string; end?: boolean; label: string; icon: typeof Bug; soon?: boolean }[] = [
-  { to: '/', end: true, label: 'Dashboard', icon: LayoutDashboard },
+const NAV: { to: string; end?: boolean; label: string; icon: typeof Bug }[] = [
+  { to: '/app', end: true, label: 'Dashboard', icon: LayoutDashboard },
   // Unimplemented panels — commented out on request. Uncomment these (and the
   // matching icon imports above) to bring them back once they have pages.
   // { label: 'Practice', icon: Sparkles, soon: true },
-  { to: '/new', label: 'Debugging Assessments', icon: Bug },
+  { to: '/app/new', label: 'Debugging Assessments', icon: Bug },
   // { label: 'Coding Assessments', icon: Code2, soon: true },
-  { to: '/history', label: 'Question History', icon: History },
-  { to: '/analytics', label: 'Performance', icon: BarChart3 },
-  { to: '/settings', label: 'Settings', icon: SettingsIcon },
+  { to: '/app/history', label: 'Question History', icon: History },
+  { to: '/app/analytics', label: 'Performance', icon: BarChart3 },
+  { to: '/app/settings', label: 'Settings', icon: SettingsIcon },
 ];
 
-function Sidebar() {
-  const [collapsed, setCollapsed] = useState(
-    () => localStorage.getItem('dap-sidebar-collapsed') === '1',
-  );
-  useEffect(() => {
-    localStorage.setItem('dap-sidebar-collapsed', collapsed ? '1' : '0');
-  }, [collapsed]);
-
+function TopNav() {
   return (
-    <aside className={`sidebar${collapsed ? ' collapsed' : ''}`}>
-      <div className="sidebar-head">
+    <header className="topnav">
+      <div className="topnav-inner">
         <Link to="/" className="brand" aria-label="Debugging Assessment Platform — home">
           <span className="brand-mark" aria-hidden="true">
             <Bug size={16} strokeWidth={2.2} />
           </span>
-          {!collapsed && (
-            <span className="brand-text">
-              Debugging<span className="brand-sub">Assessment</span>
-            </span>
-          )}
+          <span className="brand-text">
+            Debugging<span className="brand-sub">Assessment</span>
+          </span>
         </Link>
-        <button
-          type="button"
-          className="icon-btn sidebar-collapse"
-          onClick={() => setCollapsed((c) => !c)}
-          aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-          aria-expanded={!collapsed}
-          title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-        >
-          {collapsed ? <ChevronRight size={15} /> : <ChevronLeft size={15} />}
-        </button>
-      </div>
 
-      <nav className="sidebar-nav" aria-label="Main">
-        {NAV.map((item) =>
-          item.soon ? (
-            <span
-              key={item.label}
-              className="side-item is-soon"
-              title={`${item.label} — not part of this build yet`}
-              aria-disabled="true"
-            >
-              <item.icon className="side-icon" size={17} strokeWidth={1.9} aria-hidden="true" />
-              {!collapsed && (
-                <>
-                  <span className="side-label">{item.label}</span>
-                  <span className="soon-badge">soon</span>
-                </>
-              )}
-            </span>
-          ) : (
+        <nav className="topnav-nav" aria-label="Main">
+          {NAV.map((item) => (
             <NavLink
               key={item.label}
-              to={item.to!}
+              to={item.to}
               end={item.end}
-              className={({ isActive }) => `side-item${isActive ? ' active' : ''}`}
-              title={collapsed ? item.label : undefined}
+              className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
             >
-              <item.icon className="side-icon" size={17} strokeWidth={1.9} aria-hidden="true" />
-              {!collapsed && <span className="side-label">{item.label}</span>}
+              <item.icon className="nav-icon" size={16} strokeWidth={1.9} aria-hidden="true" />
+              <span className="nav-label">{item.label}</span>
             </NavLink>
-          ),
-        )}
-      </nav>
+          ))}
+        </nav>
 
-      <div className="sidebar-foot">
-        <SandboxChip />
-        <ThemeToggle />
+        <div className="topnav-actions">
+          <SandboxChip />
+          <ThemeToggle />
+        </div>
       </div>
-    </aside>
+    </header>
   );
 }
 
 // ---------- shell ----------
 
-export default function App() {
+function Shell({ children }: { children: React.ReactNode }) {
   const location = useLocation();
-  const fullBleed = location.pathname.startsWith('/assessment/');
+  const fullBleed = location.pathname.startsWith('/app/assessment/');
+  return (
+    <div className="app-shell">
+      <TopNav />
+      <main className={`main${fullBleed ? ' full-bleed' : ''}`} id="main-content">
+        <div className="page-enter" key={location.pathname}>
+          {children}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+/** Legacy pre-router paths — keep old bookmarks and links alive. */
+function Legacy({ section }: { section: string }) {
+  const params = useParams();
+  const suffix = params.id ? `/${params.id}` : '';
+  return <Navigate to={`/app/${section}${suffix}`} replace />;
+}
+
+export default function App() {
   return (
     <>
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
-      <div className="app-shell">
-        <Sidebar />
-        <main className={`main${fullBleed ? ' full-bleed' : ''}`} id="main-content">
-          <div className="page-enter" key={location.pathname}>
-            <Routes>
-              <Route path="/" element={<Dashboard />} />
-              <Route path="/new" element={<NewAssessment />} />
-              <Route path="/assessment/:id" element={<Workbench />} />
-              <Route path="/results/:id" element={<Results />} />
-              <Route path="/history" element={<QuestionHistory />} />
-              <Route path="/analytics" element={<Performance />} />
-              <Route path="/settings" element={<Settings />} />
-            </Routes>
-          </div>
-        </main>
-      </div>
+      <Routes>
+        <Route path="/" element={<Landing />} />
+        <Route
+          path="/app"
+          element={
+            <Shell>
+              <Dashboard />
+            </Shell>
+          }
+        />
+        <Route
+          path="/app/new"
+          element={
+            <Shell>
+              <NewAssessment />
+            </Shell>
+          }
+        />
+        <Route
+          path="/app/assessment/:id"
+          element={
+            <Shell>
+              <Workbench />
+            </Shell>
+          }
+        />
+        <Route
+          path="/app/results/:id"
+          element={
+            <Shell>
+              <Results />
+            </Shell>
+          }
+        />
+        <Route
+          path="/app/history"
+          element={
+            <Shell>
+              <QuestionHistory />
+            </Shell>
+          }
+        />
+        <Route
+          path="/app/analytics"
+          element={
+            <Shell>
+              <Performance />
+            </Shell>
+          }
+        />
+        <Route
+          path="/app/settings"
+          element={
+            <Shell>
+              <Settings />
+            </Shell>
+          }
+        />
+        {/* legacy redirects */}
+        <Route path="/new" element={<Legacy section="new" />} />
+        <Route path="/history" element={<Legacy section="history" />} />
+        <Route path="/analytics" element={<Legacy section="analytics" />} />
+        <Route path="/settings" element={<Legacy section="settings" />} />
+        <Route path="/assessment/:id" element={<Legacy section="assessment" />} />
+        <Route path="/results/:id" element={<Legacy section="results" />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
     </>
   );
 }

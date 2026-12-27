@@ -44,7 +44,7 @@ const evaluateAudit = () => {
   };
 
   const contrast: { sel: string; ratio: number }[] = [];
-  for (const sel of ['.page-title', '.page-sub', '.field label', '.hint', '.btn-primary', '.btn-secondary', '.input', '.nav-pill']) {
+  for (const sel of ['.page-title', '.page-sub', '.field label', '.hint', '.btn-primary', '.btn-secondary', '.input', '.nav-pill', '.lp-lede', '.lp-section-body', '.lp-step h3']) {
     const el = document.querySelector(sel);
     if (el) contrast.push({ sel, ratio: contrastOf(el) });
   }
@@ -58,7 +58,7 @@ test('contrast and heading structure in both themes', async ({ page }) => {
   for (const theme of ['light', 'dark'] as const) {
     await page.addInitScript((t) => localStorage.setItem('dap-theme', t), theme);
 
-    for (const route of ['/', '/new', '/history', '/analytics', '/settings']) {
+    for (const route of ['/', '/app', '/app/new', '/app/history', '/app/analytics', '/app/settings']) {
       await page.goto(route);
       await page.waitForLoadState('networkidle');
       const audit = await page.evaluate(evaluateAudit);
@@ -71,9 +71,9 @@ test('contrast and heading structure in both themes', async ({ page }) => {
 });
 
 test('keyboard focus produces a visible ring', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/app');
   await page.waitForLoadState('networkidle');
-  // Tab through the sidebar chrome; whatever gains focus must show a visible ring.
+  // Tab through the navbar chrome; whatever gains focus must show a visible ring.
   for (let i = 0; i < 6; i++) await page.keyboard.press('Tab');
   const info = await page.evaluate(() => {
     const el = document.activeElement as HTMLElement | null;
@@ -95,7 +95,7 @@ test('keyboard focus produces a visible ring', async ({ page }) => {
 });
 
 test('skip link becomes visible on keyboard focus', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/app');
   await page.waitForLoadState('networkidle');
   await page.keyboard.press('Tab'); // first focusable: skip link
   const box = await page.locator('.skip-link').boundingBox();
@@ -104,7 +104,7 @@ test('skip link becomes visible on keyboard focus', async ({ page }) => {
 });
 
 test('workbench panes render without overlap, clipping, or sideways scroll', async ({ page }) => {
-  await page.goto('/new');
+  await page.goto('/app/new');
   await page.getByRole('button', { name: 'Easy', exact: true }).click();
   await page.getByRole('button', { name: 'Generate question' }).click();
   await expect(page.getByRole('button', { name: 'Start assessment' })).toBeVisible({ timeout: 90_000 });

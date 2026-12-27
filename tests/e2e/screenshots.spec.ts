@@ -13,6 +13,22 @@ async function setTheme(page: import('@playwright/test').Page, theme: 'light' | 
   await page.addInitScript((t) => localStorage.setItem('dap-theme', t), theme);
 }
 
+/**
+ * Scroll the landing top-to-bottom so every scroll-reveal fires (Playwright's
+ * full-page capture does not scroll, and unrevealed sections would be blank),
+ * then return to the top and let the last transitions finish.
+ */
+async function settleLanding(page: import('@playwright/test').Page) {
+  await page.evaluate(async () => {
+    for (let y = 0; y < document.body.scrollHeight; y += 360) {
+      window.scrollTo(0, y);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    window.scrollTo(0, 0);
+  });
+  await page.waitForTimeout(800);
+}
+
 for (const theme of ['light', 'dark'] as const) {
   test.describe(`${theme} @1280`, () => {
     test.use({ viewport: { width: 1280, height: 800 } });
@@ -21,19 +37,21 @@ for (const theme of ['light', 'dark'] as const) {
     });
 
     for (const [name, route] of [
-      ['dashboard', '/'],
-      ['new-assessment', '/new'],
-      ['settings', '/settings'],
+      ['landing', '/'],
+      ['dashboard', '/app'],
+      ['new-assessment', '/app/new'],
+      ['settings', '/app/settings'],
     ] as const) {
       test(`screenshot ${name}`, async ({ page }) => {
         await page.goto(route);
         await page.waitForLoadState('networkidle');
+        if (route === '/') await settleLanding(page);
         await page.screenshot({ path: path.join(OUT, `${theme}-1280-${name}.png`), fullPage: true });
       });
     }
 
     test('workbench + results screenshots', async ({ page }) => {
-      await page.goto('/new');
+      await page.goto('/app/new');
       await page.getByRole('button', { name: 'Easy', exact: true }).click();
       await page.getByRole('button', { name: 'Generate question' }).click();
       await expect(page.getByRole('button', { name: 'Start assessment' })).toBeVisible({
@@ -76,13 +94,15 @@ for (const theme of ['light', 'dark'] as const) {
     });
 
     for (const [name, route] of [
-      ['dashboard', '/'],
-      ['new-assessment', '/new'],
-      ['settings', '/settings'],
+      ['landing', '/'],
+      ['dashboard', '/app'],
+      ['new-assessment', '/app/new'],
+      ['settings', '/app/settings'],
     ] as const) {
       test(`screenshot ${name}`, async ({ page }) => {
         await page.goto(route);
         await page.waitForLoadState('networkidle');
+        if (route === '/') await settleLanding(page);
         // no sideways scrolling on small screens
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
@@ -93,7 +113,7 @@ for (const theme of ['light', 'dark'] as const) {
     }
 
     test('workbench screenshot', async ({ page }) => {
-      await page.goto('/new');
+      await page.goto('/app/new');
       await page.getByRole('button', { name: 'Easy', exact: true }).click();
       await page.getByRole('button', { name: 'Generate question' }).click();
       await expect(page.getByRole('button', { name: 'Start assessment' })).toBeVisible({
@@ -111,7 +131,7 @@ for (const theme of ['light', 'dark'] as const) {
 
 test('reduced motion disables transitions', async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
-  await page.goto('/');
+  await page.goto('/app');
   await page.waitForLoadState('networkidle');
   const durations = await page.evaluate(() => {
     const btn = document.querySelector('.btn');

@@ -28,8 +28,7 @@ body {
 }
 
 #root {
-  height: 100vh;
-  overflow: hidden;
+  min-height: 100dvh;
 }
 
 a {
@@ -104,20 +103,22 @@ h3 {
 
 .app-shell {
   display: flex;
-  height: 100vh;
-  overflow: hidden;
+  flex-direction: column;
+  min-height: 100dvh;
 }
 
 .main {
   flex: 1;
   min-width: 0;
-  overflow-y: auto;
   overflow-x: hidden;
   padding: var(--space-6) var(--space-6) var(--space-8);
 }
 .main.full-bleed {
   padding: 0;
   overflow: hidden;
+  /* The workbench owns the viewport below the sticky navbar; it scrolls its
+     own panes, never the window. */
+  height: calc(100dvh - var(--topnav-h));
 }
 .main.full-bleed > .page-enter {
   height: 100%;
@@ -142,37 +143,49 @@ h3 {
   }
 }
 
-/* ---------- sidebar ---------- */
+/* ---------- top navigation (frosted glass) ---------- */
 
-.sidebar {
-  flex: 0 0 var(--sidebar-w);
-  width: var(--sidebar-w);
-  display: flex;
-  flex-direction: column;
-  background: var(--surface);
-  border-right: 1px solid var(--line);
-  transition:
-    flex-basis var(--motion-med) var(--ease-out),
-    width var(--motion-med) var(--ease-out);
-  overflow: hidden;
+/* Frosted-glass surface utility: translucent layer + blurred backdrop +
+   crisp 1px hairline. Opaque fallback where backdrop-filter is unsupported. */
+.glass {
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-border);
 }
-.sidebar.collapsed {
-  flex-basis: var(--sidebar-w-collapsed);
-  width: var(--sidebar-w-collapsed);
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass {
+    background: var(--surface);
+  }
 }
 
-.sidebar-head {
+.topnav {
+  position: sticky;
+  top: 0;
+  z-index: 60;
   flex: 0 0 auto;
+  height: var(--topnav-h);
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border-bottom: 1px solid var(--line);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .topnav {
+    background: var(--surface);
+  }
+}
+
+.topnav-inner {
+  height: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 0 var(--space-6);
   display: flex;
   align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-3) var(--space-2) var(--space-3) var(--space-3);
-  min-height: 52px;
-  border-bottom: 1px solid var(--line);
-}
-.sidebar.collapsed .sidebar-head {
-  padding: var(--space-3) var(--space-2);
-  justify-content: center;
+  column-gap: var(--space-5);
+  row-gap: 0; /* wrapped mobile rows must match --topnav-h exactly */
 }
 
 .brand {
@@ -184,13 +197,9 @@ h3 {
   font-size: var(--text-sm);
   letter-spacing: var(--tracking-tight);
   min-width: 0;
-  flex: 1;
 }
 .brand:hover {
   color: var(--ink);
-}
-.sidebar.collapsed .brand {
-  flex: 0 0 auto;
 }
 .brand-mark {
   flex: 0 0 26px;
@@ -200,9 +209,10 @@ h3 {
   align-items: center;
   justify-content: center;
   border-radius: 7px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  border: 1px solid var(--accent-line);
+  background: var(--grad-accent);
+  color: var(--accent-ink);
+  border: 1px solid transparent;
+  box-shadow: 0 0 12px var(--accent-soft);
 }
 .brand-text {
   display: flex;
@@ -212,116 +222,62 @@ h3 {
   overflow: hidden;
 }
 .brand-sub {
-  color: var(--ink-3);
+  color: var(--ink-2);
   font-weight: 500;
   font-size: 10.5px;
   letter-spacing: var(--tracking-wide);
   text-transform: uppercase;
 }
 
-.sidebar-collapse {
+.topnav .brand {
   flex: 0 0 auto;
 }
-.sidebar.collapsed .sidebar-collapse {
-  position: absolute;
-}
 
-.sidebar-nav {
+.topnav-nav {
   flex: 1;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: var(--space-2);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.side-item {
-  position: relative;
+  min-width: 0;
   display: flex;
   align-items: center;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.topnav-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.nav-item {
+  display: inline-flex;
+  align-items: center;
   gap: var(--space-2);
-  padding: 7px var(--space-2);
+  padding: 7px 12px;
   border-radius: var(--radius-control);
   color: var(--ink-2);
   font-size: var(--text-sm);
   font-weight: 500;
-  cursor: pointer;
-  border: none;
-  background: none;
-  width: 100%;
-  text-align: left;
-  font-family: inherit;
   white-space: nowrap;
   transition:
     background-color var(--motion-fast) var(--ease-out),
     color var(--motion-fast) var(--ease-out);
 }
-.sidebar.collapsed .side-item {
-  justify-content: center;
-  padding: 8px 0;
+.nav-item .nav-icon {
+  flex: 0 0 16px;
 }
-.side-item .side-icon {
-  flex: 0 0 17px;
-}
-.side-item:hover {
+.nav-item:hover {
   background: var(--surface-2);
   color: var(--ink);
 }
-.side-item.active {
+.nav-item.active {
   background: var(--accent-soft);
   color: var(--accent);
 }
-.side-item.active::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 2.5px;
-  height: 16px;
-  border-radius: 999px;
-  background: var(--accent);
-}
-.side-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
 
-.side-item.is-soon {
-  color: var(--ink-3);
-  cursor: default;
-}
-.side-item.is-soon:hover {
-  background: none;
-  color: var(--ink-3);
-}
-.soon-badge {
-  margin-left: auto;
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: var(--tracking-wide);
-  text-transform: uppercase;
-  color: var(--ink-3);
-  background: var(--surface-2);
-  border: 1px solid var(--line);
-  padding: 1px 6px;
-  border-radius: 999px;
-}
-
-.sidebar-foot {
+.topnav-actions {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-top: 1px solid var(--line);
-  min-height: 48px;
-}
-.sidebar.collapsed .sidebar-foot {
-  flex-direction: column;
-  padding: var(--space-2) var(--space-2);
 }
 
 /* ---------- buttons ---------- */
@@ -359,12 +315,13 @@ h3 {
 }
 
 .btn-primary {
-  background: var(--accent);
+  background-color: var(--accent);
+  background-image: linear-gradient(180deg, var(--accent-strong), var(--accent));
   color: var(--accent-ink);
   box-shadow: var(--accent-glow);
 }
 .btn-primary:hover:not(:disabled) {
-  background: var(--accent-strong);
+  filter: brightness(1.07);
 }
 
 .btn-secondary {
@@ -553,6 +510,11 @@ h3 {
   background: var(--accent-soft);
   color: var(--accent);
   border-color: var(--accent-line);
+}
+.banner-ok {
+  background: var(--ok-soft);
+  color: var(--ok);
+  border-color: color-mix(in srgb, var(--ok) 32%, transparent);
 }
 .banner .banner-body {
   flex: 1;
@@ -1622,7 +1584,7 @@ h3 {
   border: 0;
 }
 
-/* collapse sidebar by default on narrower screens */
+/* stack the workbench panes on narrower screens */
 @media (max-width: 1100px) {
   .workbench {
     grid-template-columns: minmax(0, 1fr);
@@ -1651,7 +1613,7 @@ h3 {
     right: 0;
     bottom: 0;
     width: min(360px, 92vw);
-    z-index: 40;
+    z-index: 70; /* above the sticky glass navbar — it is a full overlay here */
     box-shadow: var(--shadow-overlay);
   }
   .settings-grid {
@@ -1660,23 +1622,32 @@ h3 {
 }
 
 @media (max-width: 800px) {
-  /* Force the sidebar icon-only but keep it in flow (no overlay) so narrow
-     screens retain usable content width. The collapse toggle is hidden since
-     the rail is permanently collapsed here. */
-  .sidebar {
-    flex-basis: var(--sidebar-w-collapsed);
-    width: var(--sidebar-w-collapsed);
+  /* Two-row glass navbar: brand + actions on top, scrollable nav strip below.
+     --topnav-h feeds the full-bleed workbench height calc: 48 + 45 + 1. */
+  :root {
+    --topnav-h: 94px;
   }
-  .sidebar .side-label,
-  .sidebar .brand-text,
-  .sidebar .soon-badge,
-  .sidebar-foot .chip-text,
-  .sidebar-collapse {
-    display: none;
+  .topnav {
+    height: auto;
   }
-  .sidebar .side-item {
-    justify-content: center;
-    padding: 8px 0;
+  .topnav-inner {
+    flex-wrap: wrap;
+    height: auto;
+    padding: 0 var(--space-3);
+    align-content: flex-start;
+  }
+  .topnav .brand {
+    flex: 1;
+    height: 48px;
+  }
+  .topnav-actions {
+    height: 48px;
+  }
+  .topnav-nav {
+    order: 3;
+    flex-basis: 100%;
+    height: 45px;
+    border-top: 1px solid var(--glass-border);
   }
   .main {
     padding: var(--space-4) var(--space-3) var(--space-6);
@@ -1690,7 +1661,7 @@ h3 {
   .main {
     padding: var(--space-4) var(--space-3) var(--space-6);
   }
-  .sidebar-foot .chip-text {
+  .topnav-actions .chip-text {
     display: none;
   }
 }
@@ -1709,8 +1680,8 @@ h3 {
     width: 44px;
     height: 44px;
   }
-  .side-item {
-    padding: 10px var(--space-2);
+  .nav-item {
+    padding: 10px 12px;
   }
   .segmented button {
     padding: 9px 16px;

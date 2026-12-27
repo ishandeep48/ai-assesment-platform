@@ -9,7 +9,7 @@ import { test, expect } from '@playwright/test';
  */
 
 async function startAssessment(page: import('@playwright/test').Page) {
-  await page.goto('/new');
+  await page.goto('/app/new');
   await page.getByRole('button', { name: 'Easy', exact: true }).click();
   await page.getByRole('button', { name: 'Generate question' }).click();
   await expect(page.getByRole('button', { name: 'Start assessment' })).toBeVisible({

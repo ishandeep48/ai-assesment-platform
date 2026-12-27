@@ -8,7 +8,7 @@ import fs from 'node:fs';
  * (the stub provider never trips the guard on its own).
  */
 test('AI assistant: gated pane, chat reply, report usage stats', async ({ page, context }) => {
-  await page.goto('/');
+  await page.goto('/app');
   await expect(page.getByRole('heading', { name: 'Assessments' })).toBeVisible();
 
   // --- create an Easy assessment WITH AI assistance enabled ---

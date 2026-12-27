@@ -204,7 +204,7 @@ export default function Workbench() {
       const v = await refresh();
       if (cancelled || !v) return;
       if (v.status === 'SUBMITTED' || v.status === 'RUNNING_HIDDEN_TESTS') {
-        navigate(`/results/${id}`, { replace: true });
+        navigate(`/app/results/${id}`, { replace: true });
       }
     };
     void tick();
@@ -344,7 +344,7 @@ export default function Workbench() {
     try {
       await saveCodeNow();
       await api.submit(id);
-      navigate(`/results/${id}`, { replace: true });
+      navigate(`/app/results/${id}`, { replace: true });
     } catch (e) {
       setError(e);
       setBusy(null);
@@ -437,7 +437,7 @@ export default function Workbench() {
     setBusy('finish');
     try {
       await api.finish(id);
-      navigate(`/results/${id}`, { replace: true });
+      navigate(`/app/results/${id}`, { replace: true });
     } catch (e) {
       setError(e);
     } finally {
@@ -458,7 +458,7 @@ export default function Workbench() {
     return (
       <div style={{ padding: 24 }}>
         <ErrorNote error={error} />
-        <Link to="/" className="btn btn-secondary">
+        <Link to="/app" className="btn btn-secondary">
           Back to dashboard
         </Link>
       </div>
@@ -547,7 +547,7 @@ export default function Workbench() {
               <ErrorNote error={error} />
               <p className="muted" style={{ fontSize: 'var(--text-sm)' }}>
                 Lost connection while polling — retrying automatically.{' '}
-                <Link to="/">Back to dashboard</Link>
+                <Link to="/app">Back to dashboard</Link>
               </p>
             </div>
           )}
@@ -589,7 +589,7 @@ export default function Workbench() {
             >
               {busy === 'retry' ? 'Retrying…' : 'Retry generation'}
             </button>
-            <Link to="/" className="btn btn-secondary">
+            <Link to="/app" className="btn btn-secondary">
               Back to dashboard
             </Link>
           </div>
@@ -631,7 +631,7 @@ export default function Workbench() {
             >
               {busy === 'retry' ? 'Retrying…' : 'Generate again'}
             </button>
-            <Link to="/" className="btn btn-secondary">
+            <Link to="/app" className="btn btn-secondary">
               Back to dashboard
             </Link>
           </div>
@@ -920,7 +920,7 @@ export default function Workbench() {
                     ? 'Edit the code and submit again to revise, or finish to generate the report.'
                     : 'Finishing will generate your report.'}
                   <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
-                    <Link to={`/results/${view.id}`} className="btn btn-sm btn-secondary">
+                    <Link to={`/app/results/${view.id}`} className="btn btn-sm btn-secondary">
                       View results
                     </Link>
                     {view.canFinish && (

@@ -12,6 +12,7 @@ import '@fontsource/jetbrains-mono/latin-500.css';
 import '@fontsource/jetbrains-mono/latin-700.css';
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/landing.css';
 
 // Theme: stored preference wins; otherwise dark-first (the product's default
 // identity). Light remains a fully supported, polished alternative.

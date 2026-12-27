@@ -6,7 +6,7 @@ import { test, expect } from '@playwright/test';
  * → submit → hidden evaluation → results → report download.
  */
 test('full assessment lifecycle via the UI', async ({ page }) => {
-  await page.goto('/');
+  await page.goto('/app');
   await expect(page.getByRole('heading', { name: 'Assessments' })).toBeVisible();
 
   // --- create an Easy assessment (fixture has a known one-line fix) ---
@@ -66,6 +66,6 @@ test('full assessment lifecycle via the UI', async ({ page }) => {
   );
 
   // --- history shows the completed assessment with its report link ---
-  await page.goto('/');
+  await page.goto('/app');
   await expect(page.getByRole('link', { name: 'Report' }).first()).toBeVisible();
 });

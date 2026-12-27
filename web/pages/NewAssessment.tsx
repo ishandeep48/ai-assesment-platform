@@ -95,7 +95,7 @@ export default function NewAssessment() {
     setError(null);
     try {
       const { id } = await api.createAssessment(config);
-      navigate(`/assessment/${id}`);
+      navigate(`/app/assessment/${id}`);
     } catch (err) {
       setError(err);
       setSubmitting(false);
@@ -275,7 +275,7 @@ export default function NewAssessment() {
         </div>
 
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
-          <button type="button" className="btn btn-secondary" onClick={() => navigate('/')}>
+          <button type="button" className="btn btn-secondary" onClick={() => navigate('/app')}>
             Cancel
           </button>
           <button type="submit" className="btn btn-primary" disabled={submitting}>

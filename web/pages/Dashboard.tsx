@@ -82,7 +82,7 @@ export default function Dashboard() {
             you submit.
           </p>
         </div>
-        <button type="button" className="btn btn-primary" onClick={() => navigate('/new')}>
+        <button type="button" className="btn btn-primary" onClick={() => navigate('/app/new')}>
           New assessment
         </button>
       </div>
@@ -122,7 +122,7 @@ export default function Dashboard() {
               {active.topic} · {active.difficulty}
             </span>
             <div style={{ flex: 1 }} />
-            <Link to={`/assessment/${active.id}`} className="btn btn-secondary">
+            <Link to={`/app/assessment/${active.id}`} className="btn btn-secondary">
               {active.status === 'EVALUATED' ? 'Review evaluation' : 'Resume'}
             </Link>
           </div>
@@ -137,7 +137,7 @@ export default function Dashboard() {
         <div className="card empty-state">
           <div className="empty-title">No assessments yet</div>
           <p>Run your first debugging assessment to see it here.</p>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/new')}>
+          <button type="button" className="btn btn-primary" onClick={() => navigate('/app/new')}>
             New assessment
           </button>
         </div>
@@ -184,8 +184,8 @@ export default function Dashboard() {
                       <Link
                         to={
                           ['EVALUATED', 'REPORT_GENERATED'].includes(a.status)
-                            ? `/results/${a.id}`
-                            : `/assessment/${a.id}`
+                            ? `/app/results/${a.id}`
+                            : `/app/assessment/${a.id}`
                         }
                         className="btn btn-sm btn-secondary"
                       >

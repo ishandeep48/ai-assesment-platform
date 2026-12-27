@@ -75,7 +75,7 @@ export default function QuestionHistory() {
         <div className="card empty-state">
           <div className="empty-title">No questions generated yet</div>
           <p>Generated questions will be archived here once they have been created.</p>
-          <button type="button" className="btn btn-primary" onClick={() => navigate('/new')}>
+          <button type="button" className="btn btn-primary" onClick={() => navigate('/app/new')}>
             New assessment
           </button>
         </div>
@@ -194,8 +194,8 @@ export default function QuestionHistory() {
                         <Link
                           to={
                             ['EVALUATED', 'REPORT_GENERATED'].includes(a.status)
-                              ? `/results/${a.id}`
-                              : `/assessment/${a.id}`
+                              ? `/app/results/${a.id}`
+                              : `/app/assessment/${a.id}`
                           }
                           className="btn btn-sm btn-secondary"
                         >

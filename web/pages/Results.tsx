@@ -100,7 +100,7 @@ export default function Results() {
     return (
       <div>
         <ErrorNote error={error} />
-        <Link to="/" className="btn btn-secondary">
+        <Link to="/app" className="btn btn-secondary">
           Back to dashboard
         </Link>
       </div>
@@ -124,7 +124,7 @@ export default function Results() {
           <p className="muted" style={{ fontSize: 'var(--text-sm)', marginBottom: 16 }}>
             {blurb}
           </p>
-          <Link to={`/assessment/${view.id}`} className="btn btn-primary">
+          <Link to={`/app/assessment/${view.id}`} className="btn btn-primary">
             Go to assessment
           </Link>
         </div>
@@ -219,7 +219,7 @@ export default function Results() {
             Finish to lock in the report.
             <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
               {view.canRevise && (
-                <Link to={`/assessment/${view.id}`} className="btn btn-sm btn-secondary">
+                <Link to={`/app/assessment/${view.id}`} className="btn btn-sm btn-secondary">
                   Revise &amp; resubmit
                 </Link>
               )}
@@ -349,11 +349,11 @@ export default function Results() {
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginTop: 16 }}>
-        <button type="button" className="btn btn-secondary" onClick={() => navigate('/')}>
+        <button type="button" className="btn btn-secondary" onClick={() => navigate('/app')}>
           Back to dashboard
         </button>
         {view.canRevise && (
-          <Link to={`/assessment/${view.id}`} className="btn btn-primary">
+          <Link to={`/app/assessment/${view.id}`} className="btn btn-primary">
             Revise &amp; resubmit
           </Link>
         )}
