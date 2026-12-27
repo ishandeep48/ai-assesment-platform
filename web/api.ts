@@ -58,7 +58,7 @@ export interface SandboxStatusView {
 
 export interface SettingsView {
   llm: PublicLlmSettings;
-  app: { hintPenaltyEach: number };
+  app: { hintPenaltyEach: number; defaultAiAssistance: boolean; defaultRevealHiddenAfter: boolean };
 }
 
 export interface RunOutcomeView {

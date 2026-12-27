@@ -8,9 +8,17 @@ const APP_KEY = 'app';
 
 export interface AppSettings {
   hintPenaltyEach: number;
+  /** Pre-selected AI-assistance toggle on the New assessment page. */
+  defaultAiAssistance: boolean;
+  /** Pre-selected educational-reveal toggle on the New assessment page. */
+  defaultRevealHiddenAfter: boolean;
 }
 
-const DEFAULT_APP: AppSettings = { hintPenaltyEach: 5 };
+const DEFAULT_APP: AppSettings = {
+  hintPenaltyEach: 5,
+  defaultAiAssistance: false,
+  defaultRevealHiddenAfter: false,
+};
 
 function readJson<T>(key: string, fallback: T): T {
   const row = queryOne<{ value: string }>('SELECT value FROM settings WHERE key = ?', key);

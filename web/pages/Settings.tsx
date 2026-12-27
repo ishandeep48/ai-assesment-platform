@@ -21,6 +21,8 @@ export default function Settings() {
   const [sandbox, setSandbox] = useState<SandboxStatusView | null>(null);
   const [form, setForm] = useState<LlmForm | null>(null);
   const [hintPenalty, setHintPenalty] = useState(5);
+  const [defaultAi, setDefaultAi] = useState(false);
+  const [defaultReveal, setDefaultReveal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -51,6 +53,8 @@ export default function Settings() {
           reasoningEffort: s.llm.reasoningEffort,
         });
         setHintPenalty(s.app.hintPenaltyEach);
+        setDefaultAi(s.app.defaultAiAssistance);
+        setDefaultReveal(s.app.defaultRevealHiddenAfter);
       })
       .catch(setError);
     api.sandboxStatus().then(setSandbox).catch(() => setSandbox(null));
@@ -125,7 +129,14 @@ export default function Settings() {
     setError(null);
     setSaved(false);
     try {
-      const s = await api.putSettings({ llm: llmBody(), app: { hintPenaltyEach: hintPenalty } });
+      const s = await api.putSettings({
+        llm: llmBody(),
+        app: {
+          hintPenaltyEach: hintPenalty,
+          defaultAiAssistance: defaultAi,
+          defaultRevealHiddenAfter: defaultReveal,
+        },
+      });
       setSettings(s);
       setSaved(true);
     } catch (e) {
@@ -508,6 +519,55 @@ export default function Settings() {
             <div style={{ marginTop: 12 }}>
               <button type="button" className="btn btn-primary" disabled={saving} onClick={save}>
                 {saving ? 'Saving…' : 'Save scoring policy'}
+              </button>
+            </div>
+          </div>
+
+          <div className="card" style={{ marginTop: 16 }}>
+            <div className="section-title" style={{ marginTop: 0 }}>
+              New assessment defaults
+            </div>
+            <p className="hint" style={{ marginTop: 0 }}>
+              Pre-selected on the New assessment page — you can still change them per assessment
+              there.
+            </p>
+            <div className="toggle-row">
+              <div>
+                <div className="toggle-label">AI assistance</div>
+                <div className="hint">Default state of the AI-assistance toggle.</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={defaultAi}
+                aria-label="Default AI assistance"
+                className="switch"
+                onClick={() => {
+                  setDefaultAi(!defaultAi);
+                  setSaved(false);
+                }}
+              />
+            </div>
+            <div className="toggle-row">
+              <div>
+                <div className="toggle-label">Educational reveal in report</div>
+                <div className="hint">Default state of the educational-reveal toggle.</div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={defaultReveal}
+                aria-label="Default educational reveal"
+                className="switch"
+                onClick={() => {
+                  setDefaultReveal(!defaultReveal);
+                  setSaved(false);
+                }}
+              />
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <button type="button" className="btn btn-primary" disabled={saving} onClick={save}>
+                {saving ? 'Saving…' : 'Save defaults'}
               </button>
             </div>
           </div>

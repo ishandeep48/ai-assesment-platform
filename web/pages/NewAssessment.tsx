@@ -70,6 +70,20 @@ export default function NewAssessment() {
       .topics()
       .then(setTopics)
       .catch(() => setTopicsFailed(true));
+    // Pre-select the AI-assistance and educational-reveal toggles from the
+    // defaults configured in Settings (still editable here per assessment).
+    api
+      .getSettings()
+      .then((s) => {
+        setConfig((c) => ({
+          ...c,
+          aiAssistanceEnabled: s.app.defaultAiAssistance,
+          revealHiddenAfter: s.app.defaultRevealHiddenAfter,
+        }));
+      })
+      .catch(() => {
+        /* keep the DEFAULT_CONFIG values if settings cannot be loaded */
+      });
   }, []);
 
   const set = <K extends keyof AssessmentConfig>(key: K, value: AssessmentConfig[K]) =>
@@ -226,9 +240,10 @@ export default function NewAssessment() {
             <div>
               <div className="toggle-label">AI assistance</div>
               <div className="hint">
-                Gives the candidate a read-only AI assistant in the workbench. It can explain code
-                and C++ syntax, but can never reveal the bug, the correct logic, or the fix. Usage
-                is recorded in the report.
+                Gives the candidate a read-only AI assistant in the workbench. It answers syntax
+                and C++ concept questions and explains what code does, but it will never help them
+                reason toward the bug, identify it, solve the problem, or write the fix — finding
+                it is the candidate's job. Usage is recorded in the report.
               </div>
             </div>
             <button
