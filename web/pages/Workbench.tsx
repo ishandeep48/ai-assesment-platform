@@ -100,13 +100,34 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+// Render inline Markdown (code spans + bold) as React nodes — no innerHTML, so
+// assistant output can never inject markup. Block-level ``` fences are handled by
+// splitCode above; this covers the inline formatting a chat reply actually uses.
+// Italic (*…*) is intentionally NOT rendered — a bare * is common in C++ prose
+// (pointers, multiplication) and would false-positive.
+function renderInline(text: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  const re = /(`[^`\n]+`)|(\*\*[^*\n]+?\*\*)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let k = 0;
+  while ((m = re.exec(text)) !== null) {
+    if (m.index > last) out.push(text.slice(last, m.index));
+    if (m[1]) out.push(<code key={k++} className="chat-inline-code">{m[1].slice(1, -1)}</code>);
+    else if (m[2]) out.push(<strong key={k++}>{m[2].slice(2, -2)}</strong>);
+    last = re.lastIndex;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return out;
+}
+
 function MessageBody({ content }: { content: string }) {
   const segs = splitCode(content);
   return (
     <>
       {segs.map((s, i) =>
         s.kind === 'text' ? (
-          <span key={i}>{s.text}</span>
+          <span key={i}>{renderInline(s.text)}</span>
         ) : (
           <div className="chat-code" key={i}>
             <div className="chat-code-head">
@@ -137,6 +158,10 @@ export default function Workbench() {
   const [expandedTest, setExpandedTest] = useState<number | null>(null);
   const saveTimer = useRef<number | null>(null);
   const lastSaved = useRef<string>('');
+  // Latest editor text. The save path reads this ref (not the `code` state) so a
+  // debounced timer that captured an older render still persists exactly what is
+  // on screen — this is what stops the editor rewinding while typing.
+  const codeRef = useRef<string>('');
   // Local clock interpolation so the countdown ticks smoothly between polls.
   const [clockSkew, setClockSkew] = useState(0);
   const [nowTick, setNowTick] = useState(() => Date.now());
@@ -214,12 +239,18 @@ export default function Workbench() {
     };
   }, [id, aiEnabled]);
 
-  // Sync editor content when view changes (initial load, reset, start).
+  // Sync editor content when view changes (initial load, reset, start, or an
+  // external edit). Never clobber unsaved local edits: adopt the server's code
+  // only when the buffer has no pending changes (codeRef === lastSaved) or the
+  // server value changed from the last one we saved/acknowledged.
   useEffect(() => {
     if (!view) return;
-    if (view.workingCode != null && view.workingCode !== code) {
-      // Only adopt server code when it differs from our last local edit.
-      if (!dirty || view.workingCode !== lastSaved.current) {
+    if (view.workingCode != null && view.workingCode !== codeRef.current) {
+      const hasUnsavedEdits = codeRef.current !== lastSaved.current;
+      const externalChange = view.workingCode !== lastSaved.current;
+      if (!hasUnsavedEdits || externalChange) {
+        codeRef.current = view.workingCode;
+        lastSaved.current = view.workingCode;
         setCode(view.workingCode);
         setDirty(false);
       }
@@ -234,18 +265,25 @@ export default function Workbench() {
     view?.deadlineAt != null ? Math.max(0, view.deadlineAt - nowTick - clockSkew) : null;
 
   const saveCodeNow = useCallback(async () => {
-    if (!id || !dirty) return;
+    if (!id) return;
+    // Read the latest text from the ref, not the `code` state: the debounced
+    // timer may have captured an older render, but the ref is always current.
+    const current = codeRef.current;
+    if (current === lastSaved.current) return; // nothing new to persist
     try {
-      await api.saveCode(id, code);
-      lastSaved.current = code;
-      setDirty(false);
+      await api.saveCode(id, current);
+      lastSaved.current = current;
+      // Keep the UI flag honest if more typing landed while this save was in flight.
+      setDirty(codeRef.current !== current);
     } catch (e) {
       setError(e);
     }
-  }, [id, code, dirty]);
+  }, [id]);
 
   const onCodeChange = (value: string | undefined) => {
-    setCode(value ?? '');
+    const next = value ?? '';
+    codeRef.current = next; // record immediately so the debounced save uses it
+    setCode(next);
     setDirty(true);
     if (saveTimer.current) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
@@ -321,7 +359,10 @@ export default function Workbench() {
     try {
       const v = await api.reset(id);
       setView(v);
-      setCode(v.workingCode ?? '');
+      const wc = v.workingCode ?? '';
+      codeRef.current = wc;
+      lastSaved.current = wc;
+      setCode(wc);
       setDirty(false);
     } catch (e) {
       setError(e);
@@ -338,7 +379,10 @@ export default function Workbench() {
     try {
       const v = await api.start(id);
       setView(v);
-      setCode(v.workingCode ?? '');
+      const wc = v.workingCode ?? '';
+      codeRef.current = wc;
+      lastSaved.current = wc;
+      setCode(wc);
       setDirty(false);
     } catch (e) {
       setError(e);
@@ -691,7 +735,7 @@ export default function Workbench() {
             <h3>Examples</h3>
             {q.examples.map((ex, i) => (
               <pre key={i}>
-                {`input:    ${JSON.stringify(ex.input)}\nexpected: ${JSON.stringify(ex.expectedOutput)}`}
+                {`input:\n${ex.input.trimEnd()}\nexpected:\n${ex.expectedOutput.trimEnd()}`}
               </pre>
             ))}
           </div>
@@ -1003,12 +1047,14 @@ export default function Workbench() {
           <div className="chat-scroll">
             <p className="chat-note">
               The assistant sees only the code you share and the problem statement. It cannot see
-              hidden tests or the solution, and it will not reveal the answer.
+              hidden tests or the reference solution. It is a read-only C++ reference — it answers
+              syntax and concept questions and explains what your code does, but it will not reveal
+              the bug, help you reason toward it, or write the solution for you.
             </p>
             {chat.length === 0 && !chatBusy && (
               <p className="muted" style={{ fontSize: 'var(--text-sm)', margin: 0 }}>
-                Ask about syntax, or where a part of your code is — e.g. "how do I declare an
-                unordered_map?" or "what does the loop on line 14 do?"
+                Ask about your code — "what does the loop on line 14 do?", "what does this
+                compiler error mean?", or "how do I declare an unordered_map?"
               </p>
             )}
             {chat.map((m) => (
@@ -1054,7 +1100,7 @@ export default function Workbench() {
             <textarea
               className="input chat-input"
               rows={2}
-              placeholder="Ask about syntax or a part of your code…"
+              placeholder="Ask about your code, a bug, syntax, or how to debug it…"
               value={chatInput}
               disabled={chatBusy || !editable}
               onChange={(e) => setChatInput(e.target.value)}
