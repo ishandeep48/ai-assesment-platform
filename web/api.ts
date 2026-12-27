@@ -1,0 +1,155 @@
+import type {
+  AnalyticsView,
+  AssessmentConfig,
+  AssessmentSummary,
+  AssessmentView,
+  AssistantTokenUsage,
+  HintRecord,
+  ScoreResult,
+  VisibleTestResult,
+} from '@shared/types';
+import type { PublicLlmSettings } from '@shared/schemas';
+
+export class ApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly details?: string[],
+    readonly instructions?: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+async function http<T>(path: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(path, {
+    headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
+    ...init,
+  });
+  const text = await res.text();
+  let body: unknown;
+  try {
+    body = text ? JSON.parse(text) : null;
+  } catch {
+    body = text;
+  }
+  if (!res.ok) {
+    const b = body as { error?: string; details?: string[]; instructions?: string } | string;
+    if (typeof b === 'string') {
+      throw new ApiError(b.slice(0, 300) || `HTTP ${res.status}`, res.status);
+    }
+    throw new ApiError(b?.error ?? `HTTP ${res.status}`, res.status, b?.details, b?.instructions);
+  }
+  return body as T;
+}
+
+export interface SandboxStatusView {
+  active: string | null;
+  tier: string | null;
+  description: string;
+  probedAt: number | null;
+  forced: string | null;
+  insecureEnabled: boolean;
+  docker: { available: boolean; detail: string };
+  bwrap: { available: boolean; detail: string };
+  lastError: string | null;
+}
+
+export interface SettingsView {
+  llm: PublicLlmSettings;
+  app: { hintPenaltyEach: number };
+}
+
+export interface RunOutcomeView {
+  compileOk: boolean;
+  compileOutput: string;
+  results: VisibleTestResult[];
+  durationMs: number;
+  backend: string;
+  runId: number | null;
+}
+
+export interface SubmitOutcomeView {
+  hiddenPassed: number;
+  hiddenTotal: number;
+  failureCategories: { category: string; failed: number; total: number }[];
+  score: ScoreResult;
+  status: string;
+  canRevise: boolean;
+}
+
+export interface AssistantMessage {
+  id: number;
+  ts: number;
+  role: 'user' | 'assistant';
+  content: string;
+  blocked: boolean;
+}
+
+export const api = {
+  health: () => http<{ ok: boolean; sandbox: SandboxStatusView }>('/api/health'),
+  topics: () => http<Record<string, string[]>>('/api/topics'),
+
+  getSettings: () => http<SettingsView>('/api/settings'),
+  putSettings: (patch: { llm?: Record<string, unknown>; app?: Record<string, unknown> }) =>
+    http<SettingsView>('/api/settings', { method: 'PUT', body: JSON.stringify(patch) }),
+  testConnection: (body?: Record<string, unknown>) =>
+    http<{ ok: boolean; latencyMs?: number; detail?: string; error?: string; kind?: string }>(
+      '/api/settings/test-connection',
+      { method: 'POST', body: JSON.stringify(body ?? {}) },
+    ),
+  detectModels: (body?: Record<string, unknown>) =>
+    http<{ models: string[] }>('/api/settings/detect-models', {
+      method: 'POST',
+      body: JSON.stringify(body ?? {}),
+    }),
+
+  sandboxStatus: () => http<SandboxStatusView>('/api/sandbox/status'),
+  reprobeSandbox: () => http<SandboxStatusView>('/api/sandbox/reprobe', { method: 'POST' }),
+
+  createAssessment: (config: Partial<AssessmentConfig>) =>
+    http<{ id: string }>('/api/assessments', { method: 'POST', body: JSON.stringify(config) }),
+  listAssessments: () => http<AssessmentSummary[]>('/api/assessments'),
+  getActive: () => http<{ id: string | null }>('/api/assessments/active'),
+  getAssessment: (id: string) => http<AssessmentView>(`/api/assessments/${id}`),
+  start: (id: string) => http<AssessmentView>(`/api/assessments/${id}/start`, { method: 'POST' }),
+  saveCode: (id: string, code: string) =>
+    http<{ ok: boolean }>(`/api/assessments/${id}/code`, {
+      method: 'PUT',
+      body: JSON.stringify({ code }),
+    }),
+  reset: (id: string) => http<AssessmentView>(`/api/assessments/${id}/reset`, { method: 'POST' }),
+  runTests: (id: string) => http<RunOutcomeView>(`/api/assessments/${id}/run-tests`, { method: 'POST' }),
+  submit: (id: string) => http<SubmitOutcomeView>(`/api/assessments/${id}/submit`, { method: 'POST' }),
+  finish: (id: string) => http<AssessmentView>(`/api/assessments/${id}/finish`, { method: 'POST' }),
+  hint: (id: string) => http<HintRecord>(`/api/assessments/${id}/hints`, { method: 'POST' }),
+  assistantHistory: (id: string) =>
+    http<{ messages: AssistantMessage[] }>(`/api/assessments/${id}/assistant`),
+  assistantAsk: (id: string, message: string, code: string) =>
+    http<{ reply: string; blocked: boolean; usage: AssistantTokenUsage | null }>(`/api/assessments/${id}/assistant`, {
+      method: 'POST',
+      body: JSON.stringify({ message, code }),
+    }),
+  retryGeneration: (id: string) =>
+    http<{ started: boolean }>(`/api/assessments/${id}/retry-generation`, { method: 'POST' }),
+  cancelGeneration: (id: string) =>
+    http<{ ok: boolean }>(`/api/assessments/${id}/cancel`, { method: 'POST' }),
+  reportUrl: (id: string) => `/api/assessments/${id}/report`,
+  analytics: () => http<AnalyticsView>('/api/analytics'),
+};
+
+export function fmtTime(ms: number | null): string {
+  if (ms == null) return '--:--';
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
+}
+
+export function fmtDate(ts: number | null): string {
+  if (!ts) return '—';
+  return new Date(ts).toLocaleString();
+}

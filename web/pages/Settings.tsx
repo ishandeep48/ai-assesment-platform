@@ -1,0 +1,518 @@
+import { useEffect, useState } from 'react';
+import { api, type SettingsView, type SandboxStatusView } from '../api';
+import { ErrorNote } from '../App';
+
+interface LlmForm {
+  provider: 'openai' | 'anthropic' | 'stub';
+  host: string;
+  port: string;
+  baseUrl: string;
+  model: string;
+  apiKey: string;
+  keyTouched: boolean;
+  timeoutMs: number;
+  maxTokens: number;
+  temperature: number;
+  reasoningEffort: string;
+}
+
+export default function Settings() {
+  const [settings, setSettings] = useState<SettingsView | null>(null);
+  const [sandbox, setSandbox] = useState<SandboxStatusView | null>(null);
+  const [form, setForm] = useState<LlmForm | null>(null);
+  const [hintPenalty, setHintPenalty] = useState(5);
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [reprobing, setReprobing] = useState(false);
+  const [detectedModels, setDetectedModels] = useState<string[]>([]);
+  const [detecting, setDetecting] = useState(false);
+  const [detectError, setDetectError] = useState<string | null>(null);
+  const [customModel, setCustomModel] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+  const [error, setError] = useState<unknown>(null);
+
+  useEffect(() => {
+    api
+      .getSettings()
+      .then((s) => {
+        setSettings(s);
+        setForm({
+          provider: s.llm.provider,
+          host: s.llm.host,
+          port: s.llm.port,
+          baseUrl: s.llm.baseUrl,
+          model: s.llm.model,
+          apiKey: '',
+          keyTouched: false,
+          timeoutMs: s.llm.timeoutMs,
+          maxTokens: s.llm.maxTokens,
+          temperature: s.llm.temperature,
+          reasoningEffort: s.llm.reasoningEffort,
+        });
+        setHintPenalty(s.app.hintPenaltyEach);
+      })
+      .catch(setError);
+    api.sandboxStatus().then(setSandbox).catch(() => setSandbox(null));
+  }, []);
+
+  // Populate the model dropdown once settings load. This is a separate effect
+  // (keyed on `settings`) rather than a call inside the load .then() above:
+  // the first render returns early before `detectModels` is declared, so
+  // referencing it from that callback throws a TDZ ReferenceError. Running it
+  // here means it only fires in a render where settings/form are set and every
+  // helper below is initialised.
+  useEffect(() => {
+    if (
+      settings &&
+      settings.llm.provider !== 'stub' &&
+      (settings.llm.host || settings.llm.baseUrl)
+    ) {
+      void detectModels(true);
+    }
+  }, [settings]);
+
+  if (!settings || !form) {
+    return (
+      <div>
+        <ErrorNote error={error} />
+        {!error && <div className="card muted">Loading settings…</div>}
+      </div>
+    );
+  }
+
+  const set = <K extends keyof LlmForm>(key: K, value: LlmForm[K]) => {
+    setForm((f) => (f ? { ...f, [key]: value } : f));
+    setSaved(false);
+  };
+
+  const llmBody = () => ({
+    provider: form.provider,
+    host: form.host,
+    port: form.port,
+    baseUrl: form.baseUrl,
+    model: form.model,
+    ...(form.keyTouched ? { apiKey: form.apiKey } : {}),
+    timeoutMs: form.timeoutMs,
+    maxTokens: form.maxTokens,
+    temperature: form.temperature,
+    reasoningEffort: form.reasoningEffort,
+  });
+
+  const detectModels = async (silent = false) => {
+    setDetecting(true);
+    if (!silent) setDetectError(null);
+    try {
+      const r = await api.detectModels(silent ? undefined : llmBody());
+      setDetectedModels(r.models);
+      if (!silent) {
+        setDetectError(
+          r.models.length === 0 ? 'Server reachable, but it reported no models.' : null,
+        );
+      }
+    } catch (e) {
+      setDetectedModels([]);
+      if (!silent) {
+        setDetectError((e as { message?: string }).message ?? String(e));
+      }
+    } finally {
+      setDetecting(false);
+    }
+  };
+
+  const save = async () => {
+    setSaving(true);
+    setError(null);
+    setSaved(false);
+    try {
+      const s = await api.putSettings({ llm: llmBody(), app: { hintPenaltyEach: hintPenalty } });
+      setSettings(s);
+      setSaved(true);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const testConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    setError(null);
+    try {
+      const r = await api.testConnection(llmBody());
+      setTestResult({
+        ok: r.ok,
+        text: r.ok
+          ? `Connected in ${r.latencyMs}ms — response: ${r.detail}`
+          : `${r.error ?? 'Connection failed'}${r.kind ? ` (${r.kind})` : ''}`,
+      });
+    } catch (e) {
+      const err = e as { message?: string };
+      setTestResult({ ok: false, text: err.message ?? String(e) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const reprobe = async () => {
+    setReprobing(true);
+    setError(null);
+    try {
+      setSandbox(await api.reprobeSandbox());
+    } catch (e) {
+      setError(e);
+    } finally {
+      setReprobing(false);
+    }
+  };
+
+  return (
+    <div>
+      <h1 className="page-title">Settings</h1>
+      <p className="page-sub">
+        Local-first configuration. The API key never leaves the server — the browser only sees
+        whether a key is set.
+      </p>
+
+      <ErrorNote error={error} />
+      {saved && (
+        <div className="banner banner-info" role="status">
+          <div className="banner-body">Settings saved.</div>
+        </div>
+      )}
+
+      <div className="settings-grid">
+        {/* LLM column */}
+        <div className="card">
+          <div className="section-title" style={{ marginTop: 0 }}>
+            LLM server (question generation)
+          </div>
+          <div className="form-grid">
+            <div className="field">
+              <label htmlFor="provider">Provider dialect</label>
+              <select
+                id="provider"
+                className="select"
+                value={form.provider}
+                onChange={(e) => set('provider', e.target.value as LlmForm['provider'])}
+              >
+                <option value="stub">Stub — offline deterministic fixtures (no server)</option>
+                <option value="openai">OpenAI-compatible (/chat/completions)</option>
+                <option value="anthropic">Anthropic-compatible (/v1/messages)</option>
+              </select>
+              <span className="hint">
+                Works with Ollama, LM Studio, llama.cpp-server, vLLM, OpenRouter, or any
+                OpenAI/Anthropic-compatible endpoint you host.
+              </span>
+            </div>
+
+            {form.provider !== 'stub' && (
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr', gap: 12 }}>
+                  <div className="field">
+                    <label htmlFor="host">Server host (IP or name)</label>
+                    <input
+                      id="host"
+                      className="input mono"
+                      placeholder="e.g. 127.0.0.1 or 192.168.1.50"
+                      value={form.host}
+                      onChange={(e) => set('host', e.target.value)}
+                    />
+                  </div>
+                  <div className="field">
+                    <label htmlFor="port">Port</label>
+                    <input
+                      id="port"
+                      className="input mono"
+                      placeholder="e.g. 11434"
+                      value={form.port}
+                      onChange={(e) => set('port', e.target.value)}
+                    />
+                  </div>
+                </div>
+                <div className="field">
+                  <label htmlFor="baseUrl">Base URL override (optional)</label>
+                  <input
+                    id="baseUrl"
+                    className="input mono"
+                    placeholder="http://host:port — takes precedence over host/port"
+                    value={form.baseUrl}
+                    onChange={(e) => set('baseUrl', e.target.value)}
+                  />
+                  <span className="hint">
+                    OpenAI dialect appends /v1/chat/completions (or /chat/completions); Anthropic
+                    dialect appends /v1/messages.
+                  </span>
+                </div>
+                <div className="field">
+                  <label htmlFor="model">Model ID</label>
+                  {detectedModels.length > 0 && !customModel ? (
+                    <select
+                      id="model"
+                      className="select"
+                      value={
+                        !form.model
+                          ? ''
+                          : detectedModels.includes(form.model)
+                            ? form.model
+                            : `__current:${form.model}`
+                      }
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v === '__custom__') {
+                          setCustomModel(true);
+                          return;
+                        }
+                        set(
+                          'model',
+                          v.startsWith('__current:') ? v.slice('__current:'.length) : v,
+                        );
+                      }}
+                    >
+                      <option value="">(choose a model)</option>
+                      {form.model && !detectedModels.includes(form.model) && (
+                        <option value={`__current:${form.model}`}>{form.model} (current)</option>
+                      )}
+                      {detectedModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                      <option value="__custom__">Custom model ID…</option>
+                    </select>
+                  ) : (
+                    <input
+                      id="model"
+                      className="input mono"
+                      placeholder="e.g. qwen2.5-coder:32b (leave empty for server default)"
+                      value={form.model}
+                      onChange={(e) => set('model', e.target.value)}
+                    />
+                  )}
+                  <div
+                    style={{
+                      display: 'flex',
+                      gap: 8,
+                      alignItems: 'center',
+                      flexWrap: 'wrap',
+                      marginTop: 6,
+                    }}
+                  >
+                    <button
+                      type="button"
+                      className="btn btn-sm btn-secondary"
+                      disabled={detecting}
+                      onClick={() => detectModels(false)}
+                    >
+                      {detecting ? 'Detecting…' : 'Detect models'}
+                    </button>
+                    {customModel && detectedModels.length > 0 && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-ghost"
+                        onClick={() => setCustomModel(false)}
+                      >
+                        Back to list
+                      </button>
+                    )}
+                    {detectError && (
+                      <span className="pill pill-danger" role="status">
+                        {detectError}
+                      </span>
+                    )}
+                  </div>
+                  <span className="hint">
+                    Detected from your server (GET /models). You can also type a model ID manually.
+                  </span>
+                </div>
+                <div className="field">
+                  <label htmlFor="apiKey">API key {settings.llm.apiKeySet && '(currently set)'}</label>
+                  <input
+                    id="apiKey"
+                    className="input mono"
+                    type="password"
+                    placeholder={settings.llm.apiKeySet ? '•••••••• (stored on server)' : 'optional'}
+                    value={form.apiKey}
+                    onChange={(e) => setForm((f) => (f ? { ...f, apiKey: e.target.value, keyTouched: true } : f))}
+                  />
+                  <span className="hint">Only needed if your server requires authentication.</span>
+                </div>
+              </>
+            )}
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="field">
+                <label htmlFor="timeout">Request timeout (ms)</label>
+                <input
+                  id="timeout"
+                  className="input"
+                  type="number"
+                  min={5000}
+                  max={600000}
+                  step={5000}
+                  value={form.timeoutMs}
+                  onChange={(e) => set('timeoutMs', parseInt(e.target.value, 10) || 0)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="maxTokens">Max generation tokens</label>
+                <input
+                  id="maxTokens"
+                  className="input"
+                  type="number"
+                  min={256}
+                  max={64000}
+                  step={256}
+                  value={form.maxTokens}
+                  onChange={(e) => set('maxTokens', parseInt(e.target.value, 10) || 0)}
+                />
+              </div>
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+              <div className="field">
+                <label htmlFor="temperature">Temperature</label>
+                <input
+                  id="temperature"
+                  className="input"
+                  type="number"
+                  min={0}
+                  max={2}
+                  step={0.1}
+                  value={form.temperature}
+                  onChange={(e) => set('temperature', parseFloat(e.target.value) || 0)}
+                />
+              </div>
+              <div className="field">
+                <label htmlFor="reasoning">Reasoning effort (optional)</label>
+                <input
+                  id="reasoning"
+                  className="input"
+                  placeholder="none / low / high / xhigh (reasoning_effort)"
+                  value={form.reasoningEffort}
+                  onChange={(e) => set('reasoningEffort', e.target.value)}
+                />
+                <span className="hint">
+                  Sent as reasoning_effort, only when set. For reasoning models use “none” to disable
+                  thinking — “low” still burns the whole token budget on complex tasks and returns no
+                  answer.
+                </span>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn-primary" disabled={saving} onClick={save}>
+                {saving ? 'Saving…' : 'Save settings'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={testing}
+                onClick={testConnection}
+              >
+                {testing ? 'Testing…' : 'Test connection'}
+              </button>
+              {testResult && (
+                <span
+                  className={`pill ${testResult.ok ? 'pill-ok' : 'pill-danger'}`}
+                  role="status"
+                  style={{ maxWidth: '100%', whiteSpace: 'normal' }}
+                >
+                  {testResult.text}
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Sandbox + policy column */}
+        <div>
+          <div className="card" style={{ marginBottom: 16 }}>
+            <div className="section-title" style={{ marginTop: 0 }}>
+              Code execution sandbox
+            </div>
+            {sandbox?.tier === 'weak' && (
+              <div className="banner banner-warn">
+                <div className="banner-body">
+                  <strong>Not securely sandboxed.</strong> The insecure tier is explicitly enabled
+                  and runs your code with rlimits only — no filesystem or network isolation.
+                </div>
+              </div>
+            )}
+            {sandbox && sandbox.tier == null && (
+              <div className="banner banner-danger">
+                <div className="banner-body">
+                  <strong>No sandbox backend available.</strong> {sandbox.lastError}
+                </div>
+              </div>
+            )}
+            {sandbox && (
+              <>
+                <div className="kv-row">
+                  <span className="kv-key">Active backend</span>
+                  <span className="mono">
+                    {sandbox.active ?? 'none'} {sandbox.tier ? `(${sandbox.tier})` : ''}
+                  </span>
+                </div>
+                <div className="kv-row">
+                  <span className="kv-key">Docker probe</span>
+                  <span className="muted" style={{ fontSize: 'var(--text-xs)' }}>
+                    {sandbox.docker.detail}
+                  </span>
+                </div>
+                <div className="kv-row">
+                  <span className="kv-key">bubblewrap probe</span>
+                  <span className="muted" style={{ fontSize: 'var(--text-xs)' }}>
+                    {sandbox.bwrap.detail}
+                  </span>
+                </div>
+                <p className="muted" style={{ fontSize: 'var(--text-xs)' }}>{sandbox.description}</p>
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  disabled={reprobing}
+                  onClick={reprobe}
+                >
+                  {reprobing ? 'Checking…' : 'Re-check backends'}
+                </button>
+              </>
+            )}
+            <p className="muted" style={{ fontSize: 'var(--text-xs)', marginBottom: 0 }}>
+              Full boundaries documented in docs/SECURITY.md; the active tier is also embedded in
+              every exported report.
+            </p>
+          </div>
+
+          <div className="card">
+            <div className="section-title" style={{ marginTop: 0 }}>
+              Scoring policy
+            </div>
+            <div className="field">
+              <label htmlFor="hintPenalty">Points deducted per hint revealed</label>
+              <input
+                id="hintPenalty"
+                className="input"
+                type="number"
+                min={0}
+                max={50}
+                value={hintPenalty}
+                onChange={(e) => {
+                  setHintPenalty(parseInt(e.target.value, 10) || 0);
+                  setSaved(false);
+                }}
+              />
+              <span className="hint">
+                Applied at evaluation time and printed verbatim in the report's scoring section.
+              </span>
+            </div>
+            <div style={{ marginTop: 12 }}>
+              <button type="button" className="btn btn-primary" disabled={saving} onClick={save}>
+                {saving ? 'Saving…' : 'Save scoring policy'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

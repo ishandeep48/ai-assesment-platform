@@ -1,0 +1,1121 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import Editor from '@monaco-editor/react';
+import { dapMonacoTheme } from '../monaco-setup';
+import {
+  Play,
+  RotateCcw,
+  Send,
+  X,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Lock,
+  Clock,
+  AlertTriangle,
+  FileCode2,
+  Sparkles,
+  ShieldCheck,
+  Copy,
+} from 'lucide-react';
+import { api, fmtTime, type AssistantMessage } from '../api';
+import type { AssessmentView, AssistantTokenUsage } from '@shared/types';
+import { ConfirmDialog, ErrorNote, TestStrip } from '../App';
+
+// ---------- lightweight, safe C++ highlighting for assistant code blocks ----------
+// Rendered as React spans (no innerHTML), so assistant output can never inject markup.
+
+const CXX_KEYWORDS = new Set([
+  'alignas','alignof','and','asm','auto','bool','break','case','catch','char','char8_t','char16_t','char32_t',
+  'class','const','constexpr','const_cast','continue','co_await','co_return','co_yield','decltype','default',
+  'delete','do','double','dynamic_cast','else','enum','explicit','export','extern','float','for','friend','goto',
+  'if','inline','int','long','mutable','namespace','new','noexcept','not','nullptr','operator','or','private',
+  'protected','public','register','reinterpret_cast','requires','return','signed','sizeof','static','static_assert',
+  'static_cast','struct','switch','template','this','throw','try','typedef','typeid','typename','union','unsigned',
+  'using','virtual','void','volatile','while','xor',
+  // Common standard-library types — colored like keywords so typical snippets
+  // (full of string/vector/map/…) read as highlighted rather than plain.
+  'std','string','vector','map','unordered_map','set','unordered_set','multiset','multimap','pair','tuple',
+  'queue','priority_queue','stack','deque','list','array','bitset','size_t','ssize_t','stringstream',
+  'istringstream','ostringstream','ifstream','ofstream','fstream','function','iterator','const_iterator',
+  'unique_ptr','shared_ptr','weak_ptr','optional','variant','any','string_view',
+]);
+
+function highlightCpp(code: string): React.ReactNode[] {
+  const out: React.ReactNode[] = [];
+  const re = /(\/\/[^\n]*|\/\*[\s\S]*?\*\/|#[^\n]*)|("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')|(\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[fLuUlL]*\b)|([A-Za-z_]\w*)/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  let k = 0;
+  while ((m = re.exec(code)) !== null) {
+    if (m.index > last) out.push(code.slice(last, m.index));
+    const cls = m[1] ? 'tok-com' : m[2] ? 'tok-str' : m[3] ? 'tok-num' : CXX_KEYWORDS.has(m[4]) ? 'tok-kw' : undefined;
+    out.push(
+      cls ? (
+        <span key={k++} className={cls}>
+          {m[0]}
+        </span>
+      ) : (
+        m[0]
+      ),
+    );
+    last = re.lastIndex;
+  }
+  if (last < code.length) out.push(code.slice(last));
+  return out;
+}
+
+type Segment = { kind: 'text'; text: string } | { kind: 'code'; lang: string; code: string };
+
+function splitCode(content: string): Segment[] {
+  const segs: Segment[] = [];
+  const re = /```(\w*)\r?\n([\s\S]*?)```/g;
+  let last = 0;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(content)) !== null) {
+    if (m.index > last) segs.push({ kind: 'text', text: content.slice(last, m.index) });
+    segs.push({ kind: 'code', lang: m[1] || 'code', code: m[2] });
+    last = re.lastIndex;
+  }
+  if (last < content.length) segs.push({ kind: 'text', text: content.slice(last) });
+  return segs;
+}
+
+function CopyButton({ text }: { text: string }) {
+  const [done, setDone] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setDone(true);
+      window.setTimeout(() => setDone(false), 1600);
+    } catch {
+      /* clipboard unavailable — leave state unchanged */
+    }
+  };
+  return (
+    <button type="button" className="copy-btn" onClick={copy} aria-label="Copy code to clipboard">
+      {done ? <Check size={12} aria-hidden="true" /> : <Copy size={12} aria-hidden="true" />}
+      {done ? 'Copied' : 'Copy'}
+    </button>
+  );
+}
+
+function MessageBody({ content }: { content: string }) {
+  const segs = splitCode(content);
+  return (
+    <>
+      {segs.map((s, i) =>
+        s.kind === 'text' ? (
+          <span key={i}>{s.text}</span>
+        ) : (
+          <div className="chat-code" key={i}>
+            <div className="chat-code-head">
+              <span>{s.lang}</span>
+              <CopyButton text={s.code} />
+            </div>
+            <pre>{highlightCpp(s.code)}</pre>
+          </div>
+        ),
+      )}
+    </>
+  );
+}
+
+// ---------- resizable panel helpers ----------
+
+const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
+
+export default function Workbench() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const [view, setView] = useState<AssessmentView | null>(null);
+  const [error, setError] = useState<unknown>(null);
+  const [code, setCode] = useState('');
+  const [dirty, setDirty] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<null | 'submit' | 'reset'>(null);
+  const [expandedTest, setExpandedTest] = useState<number | null>(null);
+  const saveTimer = useRef<number | null>(null);
+  const lastSaved = useRef<string>('');
+  // Local clock interpolation so the countdown ticks smoothly between polls.
+  const [clockSkew, setClockSkew] = useState(0);
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  // AI assistant chat (pane only renders when the assessment enables AI assistance).
+  const [assistantOpen, setAssistantOpen] = useState(false);
+  const [chat, setChat] = useState<AssistantMessage[]>([]);
+  const [tokenUsage, setTokenUsage] = useState<AssistantTokenUsage | null>(null);
+  const [chatInput, setChatInput] = useState('');
+  const [chatBusy, setChatBusy] = useState(false);
+  // Resizable panels (px), applied as CSS variables on the workbench grid.
+  const [leftW, setLeftW] = useState(300);
+  const [bottomH, setBottomH] = useState(220);
+  const [rightW, setRightW] = useState(340);
+
+  useEffect(() => {
+    const t = window.setInterval(() => setNowTick(Date.now()), 500);
+    return () => window.clearInterval(t);
+  }, []);
+
+  const refresh = useCallback(async () => {
+    if (!id) return;
+    try {
+      const v = await api.getAssessment(id);
+      setView(v);
+      setError(null);
+      return v;
+    } catch (e) {
+      setError(e);
+      return null;
+    }
+  }, [id]);
+
+  // Initial load + polling. Polling continues in every state so a server-side
+  // timeout auto-submit (or a deadline finish while EVALUATED) is picked up and
+  // we can navigate to the results.
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    const tick = async () => {
+      const v = await refresh();
+      if (cancelled || !v) return;
+      if (v.status === 'SUBMITTED' || v.status === 'RUNNING_HIDDEN_TESTS') {
+        navigate(`/results/${id}`, { replace: true });
+      }
+    };
+    void tick();
+    const timer = window.setInterval(() => void tick(), 1500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [id, refresh, navigate]);
+
+  // Re-measure client/server clock skew whenever a fresh view arrives.
+  useEffect(() => {
+    if (view) setClockSkew(view.serverNow - Date.now());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view?.serverNow]);
+
+  // Load the assistant transcript once we know AI assistance is enabled.
+  const aiEnabled = !!view?.config.aiAssistanceEnabled;
+  useEffect(() => {
+    if (!id || !aiEnabled) return;
+    let cancelled = false;
+    api
+      .assistantHistory(id)
+      .then((r) => {
+        if (!cancelled) setChat(r.messages);
+      })
+      .catch(() => {
+        /* non-fatal: chat simply starts empty */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [id, aiEnabled]);
+
+  // Sync editor content when view changes (initial load, reset, start).
+  useEffect(() => {
+    if (!view) return;
+    if (view.workingCode != null && view.workingCode !== code) {
+      // Only adopt server code when it differs from our last local edit.
+      if (!dirty || view.workingCode !== lastSaved.current) {
+        setCode(view.workingCode);
+        setDirty(false);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view?.workingCode, view?.status]);
+
+  const editable = view?.status === 'IN_PROGRESS' || view?.status === 'EVALUATED';
+  const canSubmitNow =
+    view?.status === 'IN_PROGRESS' || (view?.status === 'EVALUATED' && view.canRevise);
+  const displayedRemaining =
+    view?.deadlineAt != null ? Math.max(0, view.deadlineAt - nowTick - clockSkew) : null;
+
+  const saveCodeNow = useCallback(async () => {
+    if (!id || !dirty) return;
+    try {
+      await api.saveCode(id, code);
+      lastSaved.current = code;
+      setDirty(false);
+    } catch (e) {
+      setError(e);
+    }
+  }, [id, code, dirty]);
+
+  const onCodeChange = (value: string | undefined) => {
+    setCode(value ?? '');
+    setDirty(true);
+    if (saveTimer.current) window.clearTimeout(saveTimer.current);
+    saveTimer.current = window.setTimeout(() => {
+      void saveCodeNow();
+    }, 1000);
+  };
+
+  // Generic pointer-drag resize. `sign` flips the axis direction where needed
+  // (dragging the results top edge up grows it; dragging the assistant's left
+  // edge left grows it).
+  const startResize = (
+    e: React.PointerEvent<HTMLElement>,
+    opts: { axis: 'x' | 'y'; sign: number; get: () => number; set: (n: number) => void; min: number; max: number },
+  ) => {
+    e.preventDefault();
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    el.classList.add('dragging');
+    const startPos = opts.axis === 'x' ? e.clientX : e.clientY;
+    const startSize = opts.get();
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.userSelect = 'none';
+    const move = (ev: PointerEvent) => {
+      const cur = opts.axis === 'x' ? ev.clientX : ev.clientY;
+      opts.set(clamp(startSize + opts.sign * (cur - startPos), opts.min, opts.max));
+    };
+    const up = () => {
+      el.classList.remove('dragging');
+      document.body.style.userSelect = prevUserSelect;
+      el.removeEventListener('pointermove', move);
+      el.removeEventListener('pointerup', up);
+      el.removeEventListener('pointercancel', up);
+    };
+    el.addEventListener('pointermove', move);
+    el.addEventListener('pointerup', up);
+    el.addEventListener('pointercancel', up);
+  };
+
+  const runTests = async () => {
+    if (!id) return;
+    setBusy('run');
+    setError(null);
+    try {
+      await saveCodeNow();
+      await api.runTests(id);
+      await refresh();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const doSubmit = async () => {
+    if (!id) return;
+    setBusy('submit');
+    setError(null);
+    try {
+      await saveCodeNow();
+      await api.submit(id);
+      navigate(`/results/${id}`, { replace: true });
+    } catch (e) {
+      setError(e);
+      setBusy(null);
+    } finally {
+      setConfirm(null);
+    }
+  };
+
+  const doReset = async () => {
+    if (!id) return;
+    setBusy('reset');
+    try {
+      const v = await api.reset(id);
+      setView(v);
+      setCode(v.workingCode ?? '');
+      setDirty(false);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(null);
+      setConfirm(null);
+    }
+  };
+
+  const startAssessment = async () => {
+    if (!id) return;
+    setBusy('start');
+    setError(null);
+    try {
+      const v = await api.start(id);
+      setView(v);
+      setCode(v.workingCode ?? '');
+      setDirty(false);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const requestHint = async () => {
+    if (!id) return;
+    setBusy('hint');
+    setError(null);
+    try {
+      await api.hint(id);
+      await refresh();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const sendChat = async () => {
+    if (!id || !chatInput.trim() || chatBusy) return;
+    const message = chatInput.trim();
+    setChatInput('');
+    setChatBusy(true);
+    setError(null);
+    // Optimistic user bubble; negative ids cannot collide with server ids.
+    setChat((c) => [
+      ...c,
+      { id: -Date.now(), ts: Date.now(), role: 'user' as const, content: message, blocked: false },
+    ]);
+    try {
+      const r = await api.assistantAsk(id, message, code);
+      setChat((c) => [
+        ...c,
+        { id: Date.now(), ts: Date.now(), role: 'assistant' as const, content: r.reply, blocked: r.blocked },
+      ]);
+      setTokenUsage(r.usage);
+    } catch (e) {
+      setError(e);
+      setChat((c) => c.slice(0, -1)); // drop the optimistic bubble on failure
+      setChatInput(message);
+    } finally {
+      setChatBusy(false);
+    }
+  };
+
+  const finish = async () => {
+    if (!id) return;
+    setBusy('finish');
+    try {
+      await api.finish(id);
+      navigate(`/results/${id}`, { replace: true });
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (!view && !error) {
+    return (
+      <div className="generating-card">
+        <span className="spinner" aria-hidden="true" />
+        <div className="muted">Loading assessment…</div>
+      </div>
+    );
+  }
+
+  if (!view) {
+    return (
+      <div style={{ padding: 24 }}>
+        <ErrorNote error={error} />
+        <Link to="/" className="btn btn-secondary">
+          Back to dashboard
+        </Link>
+      </div>
+    );
+  }
+
+  // ----- non-playable states -----
+  if (view.status === 'GENERATING_QUESTION') {
+    const gp = view.generationProgress;
+    const stages = [
+      { label: 'Thinking of a question', state: gp?.ideation ?? 'pending' },
+      { label: 'Generating the challenge', state: gp?.generating ?? 'pending' },
+      { label: 'Validating in the sandbox', state: gp?.validating ?? 'pending' },
+    ];
+    const fixing = gp?.phase === 'fixing';
+    return (
+      <div style={{ maxWidth: 560, margin: '48px auto', padding: '0 16px' }}>
+        <h1 className="sr-only">Assessment workbench</h1>
+        <div className="card generating-card">
+          <h2 style={{ margin: '0 0 6px', fontSize: 'var(--text-xl)' }}>Creating your question</h2>
+          <p className="muted" style={{ fontSize: 'var(--text-sm)', marginBottom: 18 }}>
+            {fixing
+              ? 'Fixing a few more things — regenerating so every hidden test is correct.'
+              : 'Designing the concept, generating the challenge, then validating it in the sandbox.'}
+          </p>
+          <ol className="stage-list">
+            {stages.map((s, i) => (
+              <li key={s.label} className={`stage-row stage-${s.state}`}>
+                <span className="stage-icon">
+                  {s.state === 'done' ? (
+                    <Check size={16} strokeWidth={3} style={{ color: 'var(--ok)' }} aria-hidden="true" />
+                  ) : s.state === 'running' ? (
+                    <span className="spinner" aria-hidden="true" />
+                  ) : (
+                    <span
+                      className={`stage-dot${s.state === 'pending' ? ' stage-dot-idle' : ''}`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </span>
+                <span className="stage-label">
+                  {i + 1}. {s.label}
+                </span>
+                <span className="stage-state">
+                  {s.state === 'done'
+                    ? 'done'
+                    : s.state === 'running'
+                      ? 'running…'
+                      : s.state === 'fixing'
+                        ? 'fixing…'
+                        : s.state === 'failed'
+                          ? 'failed'
+                          : 'waiting'}
+                </span>
+              </li>
+            ))}
+          </ol>
+          {gp != null && gp.attempt > 1 && (
+            <p className="muted" style={{ fontSize: 'var(--text-xs)', marginTop: 10 }}>
+              Fix attempt {gp.attempt} of 3
+            </p>
+          )}
+          <div style={{ marginTop: 18, display: 'flex', justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              disabled={busy === 'cancel'}
+              onClick={async () => {
+                setBusy('cancel');
+                try {
+                  await api.cancelGeneration(view.id);
+                } catch {
+                  /* generation may have just finished — refresh shows the new state */
+                } finally {
+                  await refresh();
+                  setBusy(null);
+                }
+              }}
+            >
+              <X size={14} aria-hidden="true" />
+              {busy === 'cancel' ? 'Cancelling…' : 'Cancel generation'}
+            </button>
+          </div>
+          {error != null && (
+            <div style={{ marginTop: 14, textAlign: 'left' }}>
+              <ErrorNote error={error} />
+              <p className="muted" style={{ fontSize: 'var(--text-sm)' }}>
+                Lost connection while polling — retrying automatically.{' '}
+                <Link to="/">Back to dashboard</Link>
+              </p>
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (view.status === 'IDLE') {
+    return (
+      <div style={{ maxWidth: 560, margin: '48px auto', padding: '0 16px' }}>
+        <h1 className="sr-only">Assessment workbench</h1>
+        <ErrorNote error={view.lastError ? new Error(view.lastError) : null} />
+        <div className="card" style={{ textAlign: 'center' }}>
+          <h2 style={{ marginBottom: 8, fontSize: 'var(--text-xl)' }}>
+            {view.lastError ? 'Question generation failed' : 'No question generated yet'}
+          </h2>
+          <p className="muted" style={{ fontSize: 'var(--text-sm)', marginBottom: 16 }}>
+            {view.lastError
+              ? 'No assessment was created from this attempt. You can retry generation or go back.'
+              : 'This assessment has not produced a question yet. You can retry generation or go back.'}
+          </p>
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy === 'retry'}
+              onClick={async () => {
+                setBusy('retry');
+                try {
+                  await api.retryGeneration(view.id);
+                  await refresh();
+                } catch (e) {
+                  setError(e);
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              {busy === 'retry' ? 'Retrying…' : 'Retry generation'}
+            </button>
+            <Link to="/" className="btn btn-secondary">
+              Back to dashboard
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (view.status === 'CANCELLED') {
+    return (
+      <div style={{ maxWidth: 560, margin: '48px auto', padding: '0 16px' }}>
+        <h1 className="sr-only">Assessment workbench</h1>
+        <div className="card" style={{ textAlign: 'center' }}>
+          <span className="cancelled-icon" aria-hidden="true">
+            <X size={22} strokeWidth={2.5} />
+          </span>
+          <h2 style={{ marginBottom: 8, fontSize: 'var(--text-xl)' }}>Generation cancelled</h2>
+          <p className="muted" style={{ fontSize: 'var(--text-sm)', marginBottom: 16 }}>
+            You stopped question generation, so no assessment was created from this attempt. You
+            can start over or go back.
+          </p>
+          <ErrorNote error={error} />
+          <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              disabled={busy === 'retry'}
+              onClick={async () => {
+                setBusy('retry');
+                try {
+                  await api.retryGeneration(view.id);
+                  await refresh();
+                } catch (e) {
+                  setError(e);
+                } finally {
+                  setBusy(null);
+                }
+              }}
+            >
+              {busy === 'retry' ? 'Retrying…' : 'Generate again'}
+            </button>
+            <Link to="/" className="btn btn-secondary">
+              Back to dashboard
+            </Link>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (view.status === 'READY') {
+    return (
+      <div style={{ maxWidth: 560, margin: '48px auto', padding: '0 16px' }}>
+        <h1 className="sr-only">Assessment workbench</h1>
+        <div className="card" style={{ textAlign: 'center' }}>
+          <span className="ready-check" aria-hidden="true">
+            <Check size={22} strokeWidth={3} />
+          </span>
+          <h2 style={{ marginBottom: 4, fontSize: 'var(--text-xl)' }}>Your question is ready</h2>
+          <p style={{ margin: '0 0 10px', fontWeight: 600, fontSize: 'var(--text-md)' }}>
+            {view.question?.title}
+          </p>
+          <p className="muted" style={{ fontSize: 'var(--text-sm)', marginBottom: 16 }}>
+            Validated in the sandbox. Starting begins the {view.config.durationMin}-minute clock —
+            the starter code is loaded and the timer cannot be paused.
+          </p>
+          <ErrorNote error={error} />
+          <button
+            type="button"
+            className="btn btn-primary"
+            disabled={busy === 'start'}
+            onClick={startAssessment}
+          >
+            {busy === 'start' ? 'Starting…' : 'Start assessment'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // ----- playable states: IN_PROGRESS / EVALUATED / REPORT_GENERATED -----
+  const q = view.question!;
+  const lastRun = view.visibleRuns.at(-1);
+  const aiPaneOpen = !!view.config.aiAssistanceEnabled && assistantOpen;
+  const lowTime = displayedRemaining != null && displayedRemaining < 120_000;
+
+  return (
+    <div
+      className={`workbench${aiPaneOpen ? ' assistant-open' : ''}`}
+      style={
+        {
+          '--wb-left': `${leftW}px`,
+          '--wb-bottom': `${bottomH}px`,
+          '--wb-right': `${rightW}px`,
+        } as React.CSSProperties
+      }
+    >
+      <h1 className="sr-only">Assessment workbench</h1>
+
+      {/* ---- left: problem + constraints + examples + hints ---- */}
+      <section className="pane pane-problem" aria-label="Problem description">
+        <div className="pane-header">
+          <span>Problem</span>
+          <div style={{ flex: 1 }} />
+          {displayedRemaining != null && (view.status === 'IN_PROGRESS' || view.status === 'EVALUATED') && (
+            <span className={`timer${lowTime ? ' low' : ''}`} title="Time remaining">
+              <Clock size={13} aria-hidden="true" />
+              <span className="sr-only">Time remaining: </span>
+              {fmtTime(displayedRemaining)}
+            </span>
+          )}
+        </div>
+        <div className="pane-scroll">
+          <h2 className="problem-title">{q.title}</h2>
+          <div className="problem-meta">
+            <span className="pill pill-accent">{q.difficulty}</span>
+            <span className="pill">{q.topic}</span>
+            <span className="pill" title="Hidden tests are sealed until you submit">
+              <Lock size={11} aria-hidden="true" /> {view.question?.hiddenCount} hidden
+            </span>
+          </div>
+          <div className="problem-section">
+            <h3>Statement</h3>
+            <p>{q.statement}</p>
+          </div>
+          <div className="problem-section">
+            <h3>Input</h3>
+            <p>{q.inputFormat}</p>
+          </div>
+          <div className="problem-section">
+            <h3>Output</h3>
+            <p>{q.outputFormat}</p>
+          </div>
+          <div className="problem-section">
+            <h3>Constraints</h3>
+            <p>{q.constraints}</p>
+          </div>
+          <div className="problem-section">
+            <h3>Expected behaviour</h3>
+            <p>{q.expectedBehaviour}</p>
+          </div>
+          <div className="problem-section">
+            <h3>Examples</h3>
+            {q.examples.map((ex, i) => (
+              <pre key={i}>
+                {`input:    ${JSON.stringify(ex.input)}\nexpected: ${JSON.stringify(ex.expectedOutput)}`}
+              </pre>
+            ))}
+          </div>
+          <div className="problem-section">
+            <h3>Expected complexity</h3>
+            <p className="mono">
+              time {q.timeComplexity} · space {q.spaceComplexity}
+            </p>
+          </div>
+
+          {view.hints.enabled && (
+            <div className="problem-section">
+              <h3>
+                Hints ({view.hints.revealed.length}/{view.hints.max})
+              </h3>
+              {view.hints.revealed.map((h) => (
+                <div className="hint-item" key={h.index}>
+                  <strong>Hint {h.index}:</strong> {h.text}
+                </div>
+              ))}
+              {view.hints.revealed.length < view.hints.max && view.status === 'IN_PROGRESS' && (
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  disabled={busy === 'hint'}
+                  onClick={requestHint}
+                  title="Costs points from your score — see the report's scoring section"
+                >
+                  {busy === 'hint' ? 'Requesting…' : `Request hint ${view.hints.revealed.length + 1}/${view.hints.max}`}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <div
+          className="resizer resizer-v"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize problem panel"
+          onPointerDown={(e) =>
+            startResize(e, { axis: 'x', sign: 1, get: () => leftW, set: setLeftW, min: 220, max: 480 })
+          }
+        />
+      </section>
+
+      {/* ---- center: editor over results ---- */}
+      <div className="workbench-center">
+        <section className="pane pane-editor" aria-label="Code editor">
+          <div className="pane-header">
+            <span className="file-tab">
+              <FileCode2 size={13} aria-hidden="true" />
+              main.cpp
+            </span>
+            {dirty && (
+              <span className="dirty-dot" title="Unsaved changes">
+                <span className="sr-only">Unsaved changes</span>
+              </span>
+            )}
+            <span className="pill" title="This assessment supports C++17 only">
+              C++17
+            </span>
+            <div style={{ flex: 1 }} />
+            {view.config.aiAssistanceEnabled && (
+              <button
+                type="button"
+                className={`btn btn-sm ${assistantOpen ? 'btn-secondary' : 'btn-ghost'}`}
+                aria-expanded={assistantOpen}
+                onClick={() => setAssistantOpen((o) => !o)}
+                title="Read-only AI assistant — explains code and syntax, never reveals the answer"
+              >
+                <Sparkles size={13} aria-hidden="true" />
+                AI assistant
+              </button>
+            )}
+            {view.status === 'EVALUATED' && (
+              <span className="pill pill-ok">Evaluated — revise &amp; resubmit allowed</span>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm btn-ghost"
+              disabled={view.status !== 'IN_PROGRESS' || busy === 'reset'}
+              onClick={() => setConfirm('reset')}
+              title={
+                view.status === 'IN_PROGRESS'
+                  ? 'Reset to the original starter code'
+                  : 'Reset is only available while the assessment is in progress'
+              }
+            >
+              <RotateCcw size={13} aria-hidden="true" />
+              Reset
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              disabled={!editable || busy === 'run'}
+              onClick={runTests}
+            >
+              <Play size={13} aria-hidden="true" />
+              {busy === 'run' ? 'Running…' : 'Run visible tests'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sm btn-primary"
+              disabled={!canSubmitNow || busy === 'submit'}
+              onClick={() => setConfirm('submit')}
+              title={
+                canSubmitNow
+                  ? 'Freeze this attempt and run the hidden tests'
+                  : view.attemptsUsed >= view.maxAttempts
+                    ? 'No submission attempts remaining'
+                    : 'Submissions are closed for this assessment'
+              }
+            >
+              {view.status === 'EVALUATED' && view.canRevise ? 'Resubmit' : 'Submit'}
+            </button>
+          </div>
+          <div className="editor-host">
+            <Editor
+              height="100%"
+              language="cpp"
+              theme={dapMonacoTheme()}
+              value={code}
+              onChange={onCodeChange}
+              onMount={(editor) => {
+                // Exposed for automated UI tests (tests/e2e); harmless in production.
+                (window as unknown as { __dapEditor?: unknown }).__dapEditor = editor;
+              }}
+              options={{
+                readOnly: !editable,
+                fontSize: 13.5,
+                fontFamily: "'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Code', Menlo, Consolas, monospace",
+                fontLigatures: false,
+                lineNumbers: 'on',
+                minimap: { enabled: false },
+                scrollBeyondLastLine: false,
+                wordWrap: 'off',
+                tabSize: 4,
+                detectIndentation: false,
+                renderWhitespace: 'none',
+                automaticLayout: true,
+                bracketPairColorization: { enabled: true },
+                smoothScrolling: false,
+                padding: { top: 10 },
+                overviewRulerBorder: false,
+              }}
+            />
+          </div>
+        </section>
+
+        <section className="pane pane-results" aria-label="Test results">
+          <div
+            className="resizer resizer-h"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize results panel"
+            onPointerDown={(e) =>
+              startResize(e, { axis: 'y', sign: -1, get: () => bottomH, set: setBottomH, min: 90, max: 460 })
+            }
+          />
+          <div className="pane-header">
+            <span>Results</span>
+            <div style={{ flex: 1 }} />
+            {lastRun && <TestStrip results={lastRun.results} />}
+          </div>
+          <div className="pane-scroll">
+            {/* Dedicated live region: announces run summaries without re-reading
+                interactive controls or expanding detail panels. */}
+            <div className="sr-only" aria-live="polite" role="status">
+              {lastRun &&
+                (lastRun.compileOk
+                  ? `Latest visible test run: ${lastRun.results.filter((r) => r.passed).length} of ${lastRun.results.length} tests passed.`
+                  : 'Latest run: compilation failed.')}
+            </div>
+            <ErrorNote error={error} />
+            {view.status === 'EVALUATED' && (
+              <div className="banner banner-info">
+                <div className="banner-body">
+                  <div className="banner-title">Evaluation complete</div>
+                  Score {view.score?.total ?? '—'}/100 ({view.score?.band}). Attempts used:{' '}
+                  {view.attemptsUsed}/{view.maxAttempts}.{' '}
+                  {view.canRevise
+                    ? 'Edit the code and submit again to revise, or finish to generate the report.'
+                    : 'Finishing will generate your report.'}
+                  <div style={{ marginTop: 8, display: 'flex', gap: 8 }}>
+                    <Link to={`/results/${view.id}`} className="btn btn-sm btn-secondary">
+                      View results
+                    </Link>
+                    {view.canFinish && (
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-primary"
+                        disabled={busy === 'finish'}
+                        onClick={finish}
+                      >
+                        {busy === 'finish' ? 'Finishing…' : 'Finish & generate report'}
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {!lastRun && (
+              <p className="muted" style={{ fontSize: 'var(--text-sm)' }}>
+                Run the visible tests to check your code. Hidden tests ({view.question?.hiddenCount})
+                stay sealed until you submit.
+              </p>
+            )}
+
+            {lastRun && !lastRun.compileOk && (
+              <div>
+                <div className="compile-line" style={{ color: 'var(--danger)' }}>
+                  <X size={14} aria-hidden="true" /> Compilation failed
+                </div>
+                <pre className="compiler-output">{lastRun.compileOutput || '(no compiler output)'}</pre>
+              </div>
+            )}
+
+            {lastRun?.compileOk && (
+              <div>
+                <div className="compile-line" style={{ color: 'var(--ok)' }}>
+                  <Check size={14} aria-hidden="true" /> Compiled —{' '}
+                  {lastRun.results.filter((r) => r.passed).length}/
+                  {lastRun.results.length} visible tests passed
+                  <span className="muted" style={{ fontWeight: 400, marginLeft: 6 }}>
+                    ({Math.round(lastRun.durationMs)}ms)
+                  </span>
+                </div>
+                {lastRun.results.map((r) => {
+                  const meta = view.visibleTestsMeta.find((m) => m.testId === r.testId);
+                  const open = expandedTest === r.testId;
+                  return (
+                    <div className="test-detail" key={r.testId}>
+                      <button
+                        type="button"
+                        className="test-detail-head"
+                        onClick={() => setExpandedTest(open ? null : r.testId)}
+                        aria-expanded={open}
+                      >
+                        <span
+                          aria-hidden="true"
+                          style={{ color: r.passed ? 'var(--ok)' : 'var(--danger)', display: 'inline-flex' }}
+                        >
+                          {r.passed ? <Check size={14} /> : <X size={14} />}
+                        </span>
+                        <span className="sr-only">{r.passed ? 'passed' : 'failed'}</span>
+                        <span>Test {r.testId}</span>
+                        <span className="muted" style={{ fontSize: 'var(--text-xs)' }}>
+                          {r.runtimeMs != null ? `${r.runtimeMs}ms` : 'n/a'}
+                          {r.memKb != null ? ` · ${r.memKb}KB` : ''}
+                        </span>
+                        <div style={{ flex: 1 }} />
+                        <span aria-hidden="true" style={{ color: 'var(--ink-3)', display: 'inline-flex' }}>
+                          {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        </span>
+                      </button>
+                      {open && meta && (
+                        <div className="test-detail-body">
+                          <div>
+                            <span className="kv-label">Input:</span>
+                          </div>
+                          <pre>{meta.input}</pre>
+                          <div>
+                            <span className="kv-label">Expected:</span>
+                          </div>
+                          <pre>{meta.expectedOutput}</pre>
+                          <div>
+                            <span className="kv-label">Actual:</span>
+                          </div>
+                          <pre>{r.actual ?? '(no output)'}</pre>
+                          {r.error && (
+                            <div style={{ color: 'var(--danger)' }}>Error: {r.error}</div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        </section>
+      </div>
+
+      {/* ---- right: AI assistant (only when the assessment enables it) ---- */}
+      {view.config.aiAssistanceEnabled && assistantOpen && (
+        <section className="pane pane-assistant" aria-label="AI assistant">
+          <div className="pane-header">
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <Sparkles size={13} aria-hidden="true" style={{ color: 'var(--accent)' }} />
+              AI assistant
+            </span>
+            <span
+              className="assist-level"
+              title="Read-only assistance: explains code and syntax. It can never reveal the bug, the correct logic, or the fix."
+            >
+              <ShieldCheck size={10} aria-hidden="true" /> guarded
+            </span>
+            <div style={{ flex: 1 }} />
+            <button
+              type="button"
+              className="icon-btn"
+              aria-label="Close AI assistant"
+              onClick={() => setAssistantOpen(false)}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="chat-scroll">
+            <p className="chat-note">
+              The assistant sees only the code you share and the problem statement. It cannot see
+              hidden tests or the solution, and it will not reveal the answer.
+            </p>
+            {chat.length === 0 && !chatBusy && (
+              <p className="muted" style={{ fontSize: 'var(--text-sm)', margin: 0 }}>
+                Ask about syntax, or where a part of your code is — e.g. "how do I declare an
+                unordered_map?" or "what does the loop on line 14 do?"
+              </p>
+            )}
+            {chat.map((m) => (
+              <div key={m.id} className={`chat-msg ${m.role}`}>
+                <span className="chat-who">{m.role === 'user' ? 'You' : 'Assistant'}</span>
+                {m.role === 'assistant' && m.blocked && (
+                  <div className="chat-blocked" role="status">
+                    <AlertTriangle size={12} aria-hidden="true" /> blocked by answer protection
+                  </div>
+                )}
+                <div className="chat-bubble">
+                  <MessageBody content={m.content} />
+                </div>
+              </div>
+            ))}
+            {chatBusy && (
+              <div className="chat-msg assistant">
+                <span className="chat-who">Assistant</span>
+                <div className="chat-thinking">
+                  <span className="dots" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  Thinking…
+                </div>
+              </div>
+            )}
+          </div>
+          {tokenUsage && (
+            <div className="token-usage" role="status" aria-label="Token usage for the latest reply">
+              <span>
+                ↑ {tokenUsage.inputTokens.toLocaleString()} in
+                {tokenUsage.estimated ? ' (est.)' : ''} / {tokenUsage.inputBudget.toLocaleString()} budget
+              </span>
+              {tokenUsage.outputTokens != null && (
+                <span> · ↓ {tokenUsage.outputTokens.toLocaleString()} out</span>
+              )}
+              {tokenUsage.summarised && <span> · older context summarised</span>}
+            </div>
+          )}
+          <div className="chat-input-row">
+            <textarea
+              className="input chat-input"
+              rows={2}
+              placeholder="Ask about syntax or a part of your code…"
+              value={chatInput}
+              disabled={chatBusy || !editable}
+              onChange={(e) => setChatInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  void sendChat();
+                }
+              }}
+              aria-label="Message the AI assistant"
+            />
+            <button
+              type="button"
+              className="btn btn-sm btn-primary chat-send"
+              onClick={() => void sendChat()}
+              disabled={chatBusy || !editable || !chatInput.trim()}
+              aria-label="Send message"
+            >
+              <Send size={14} aria-hidden="true" />
+            </button>
+          </div>
+          <div
+            className="resizer resizer-v"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize assistant panel"
+            onPointerDown={(e) =>
+              startResize(e, { axis: 'x', sign: -1, get: () => rightW, set: setRightW, min: 280, max: 560 })
+            }
+          />
+        </section>
+      )}
+
+      <ConfirmDialog
+        open={confirm === 'submit'}
+        title={view.maxAttempts > 1 ? 'Submit solution?' : 'Submit final solution?'}
+        body={
+          <>
+            This freezes your current code (attempt {view.attemptsUsed + 1} of {view.maxAttempts}),
+            runs the {view.question?.hiddenCount} hidden tests, and cannot be undone
+            {displayedRemaining != null && displayedRemaining > 0
+              ? ` — ${fmtTime(displayedRemaining)} remaining on the clock.`
+              : '.'}
+            {view.maxAttempts > 1 ? (
+              <span> With multiple attempts you may revise and resubmit afterwards.</span>
+            ) : null}
+          </>
+        }
+        confirmLabel="Submit"
+        onConfirm={doSubmit}
+        onCancel={() => setConfirm(null)}
+      />
+      <ConfirmDialog
+        open={confirm === 'reset'}
+        title="Reset to starter code?"
+        body="Your current edits will be replaced by the original buggy starter code. The change is recorded in your work history."
+        confirmLabel="Reset"
+        danger
+        onConfirm={doReset}
+        onCancel={() => setConfirm(null)}
+      />
+    </div>
+  );
+}
