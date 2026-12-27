@@ -1,5 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
-import { extractJson, callOpenAI, callAnthropic, LlmError, resolveBaseUrl } from '../../server/llm/providers.js';
+import {
+  extractJson,
+  callOpenAI,
+  callAnthropic,
+  LlmError,
+  resolveBaseUrl,
+  stripInlineReasoning,
+} from '../../server/llm/providers.js';
 import { stubQuestion } from '../../server/llm/stub.js';
 import { generatedQuestionSchema } from '../../shared/schemas.js';
 import type { LlmSettings } from '../../shared/types.js';
@@ -61,6 +68,36 @@ describe('extractJson', () => {
   });
   it('throws when there is no JSON', () => {
     expect(() => extractJson('no json here')).toThrow(/no JSON object/);
+  });
+});
+
+describe('stripInlineReasoning (thinking never reaches the candidate)', () => {
+  it('removes <think>...</think> blocks, including multiline ones', () => {
+    expect(stripInlineReasoning('<think>hidden\nreasoning here</think>The answer is 42.')).toBe(
+      'The answer is 42.',
+    );
+  });
+  it('removes <thinking>...</thinking> and is case-insensitive', () => {
+    expect(stripInlineReasoning('<THINKING>hmm</THINKING>Answer: yes')).toBe('Answer: yes');
+  });
+  it('removes multiple blocks', () => {
+    expect(stripInlineReasoning('<think>a</think>mid<think>b</think>end')).toBe('midend');
+  });
+  it('leaves ordinary content untouched', () => {
+    const clean = '## Explanation\n\nThe loop condition is wrong.\n```cpp\nif (x > 0)\n```';
+    expect(stripInlineReasoning(clean)).toBe(clean);
+  });
+  it('callOpenAI strips inline reasoning from the response content', async () => {
+    mockFetchOnce(async () =>
+      jsonResponse({
+        choices: [
+          { message: { content: '<think>let me reason about this...</think>Use < instead of <=.' } },
+        ],
+      }),
+    );
+    const out = await callOpenAI(baseSettings, [{ role: 'user', content: 'hi' }], false);
+    expect(out).toBe('Use < instead of <=.');
+    expect(out).not.toContain('think');
   });
 });
 

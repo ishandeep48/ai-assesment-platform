@@ -265,9 +265,10 @@ export async function generateQuestion(
         role: 'user',
         content:
           `Your question was REJECTED by automated validation:\n${issue}\n\n` +
-          'Fix the problem — recompute the expected outputs carefully against what a correct ' +
-          'program would actually print, or correct the reference solution — and return the ' +
-          'COMPLETE corrected JSON object with no markdown fences or commentary.',
+          'Fix the problem and return the COMPLETE corrected JSON object with no markdown ' +
+          'fences or commentary. The buggy starter must compile and produce wrong output on ' +
+          'at least one visible test (it must never crash or hang); the reference solution ' +
+          'must compile and run correctly on every test.',
       });
     }
   }

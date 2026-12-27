@@ -157,6 +157,17 @@ export function extractJson(text: string): string {
   return candidate.slice(start, end + 1);
 }
 
+/**
+ * Remove inline reasoning/thinking blocks that some OpenAI-compatible servers
+ * emit inside `content` (DeepSeek and Qwen use <think>...</think>). radiance
+ * returns reasoning in a separate `reasoning_content` field that we never read,
+ * so this is a no-op there — it is insurance for other servers so hidden
+ * thinking never reaches the candidate.
+ */
+export function stripInlineReasoning(text: string): string {
+  return text.replace(/<think(?:ing)?>[\s\S]*?<\/think(?:ing)?>/gi, '');
+}
+
 // ---------------------------------------------------------------------------
 // OpenAI-compatible: POST {base}/chat/completions
 // ---------------------------------------------------------------------------
@@ -205,7 +216,7 @@ export async function callOpenAIRich(
   }
   const choice = (parsed as { choices?: { message?: { content?: unknown }; finish_reason?: string }[] }).choices?.[0];
   const content = choice?.message?.content;
-  const contentText =
+  const rawContent =
     typeof content === 'string'
       ? content
       : Array.isArray(content)
@@ -213,6 +224,9 @@ export async function callOpenAIRich(
             .map((p) => (typeof p === 'string' ? p : (p as { text?: string })?.text ?? ''))
             .join('')
         : '';
+  // Some servers inline the model's hidden reasoning into content as
+  // <think>...</think> blocks; strip it so it never reaches the candidate.
+  const contentText = stripInlineReasoning(rawContent);
   if (!contentText) {
     // Reasoning models can burn the whole budget on hidden reasoning tokens and
     // return empty content — give an actionable error instead of a parse failure.
