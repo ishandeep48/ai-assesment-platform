@@ -161,7 +161,6 @@ const NAV: { to: string; end?: boolean; label: string; icon: LucideIcon }[] = [
   // { label: 'Coding Assessments', icon: Code2, soon: true },
   { to: '/app/history', label: 'Question History', icon: History },
   { to: '/app/analytics', label: 'Performance', icon: BarChart3 },
-  { to: '/app/profile', label: 'Profile', icon: User },
   { to: '/app/settings', label: 'Settings', icon: SettingsIcon },
 ];
 

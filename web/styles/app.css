@@ -184,7 +184,7 @@ h3 {
 
 .topnav-inner {
   height: 100%;
-  max-width: var(--content-max);
+  max-width: none;
   margin: 0 auto;
   padding: 0 var(--space-6);
   display: flex;
