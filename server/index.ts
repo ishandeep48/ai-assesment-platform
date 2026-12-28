@@ -359,7 +359,7 @@ const PORT = parseInt(process.env.PORT || '5177', 10);
 const timer = startTimer();
 
 const server = app.listen(PORT, () => {
-  console.log(`AI-Assisted Coding Assessment Platform API listening on http://localhost:${PORT}`);
+  console.log(`AI-Assisted Assessment Platform API listening on http://localhost:${PORT}`);
   void probeBackends().then((s) => {
     if (s.active) {
       console.log(`Sandbox backend: ${s.active} (tier: ${s.tier})`);
