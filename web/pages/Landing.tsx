@@ -502,7 +502,7 @@ export default function Landing() {
         <span className="lp-footer-meta">MIT · v0.5.0 · local-first, no telemetry</span>
         <a
           className="lp-footer-link"
-          href="https://github.com/ishandeep48/assisted-debugging-platform"
+          href="https://github.com/ishandeep48/ai-assesment-platform"
           target="_blank"
           rel="noreferrer"
         >

@@ -126,7 +126,7 @@ Product invariants shared by both variants (keep all of them):
 
 - This folder is a **snapshot copy** of `../debugging-assessment-platform`
   (v0.3.0, copied ~Dec 27). The reference is the live git repo:
-  `github.com/ishandeep48/assisted-debugging-platform`, branch `main`
+  `github.com/ishandeep48/ai-assesment-platform`, branch `main`
   (HEAD at the time of writing: `ee9eb0e`).
 - **This folder has no `.git`.** The reference does.
 - The snapshot predates the reference's latest work. Measured gap
