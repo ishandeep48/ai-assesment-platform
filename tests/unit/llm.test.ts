@@ -130,6 +130,26 @@ describe('callOpenAI', () => {
     expect(headers.Authorization).toBe('Bearer secret123');
   });
 
+  it('sends reasoning_effort only when set (the per-assessment reasoning knob flows here)', async () => {
+    const fetchMock = mockFetchOnce(async () =>
+      jsonResponse({ choices: [{ message: { content: 'x' } }] }),
+    );
+    await callOpenAI({ ...baseSettings, reasoningEffort: 'low' }, [{ role: 'user', content: 'hi' }]);
+    const body = JSON.parse(
+      (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+    );
+    expect(body.reasoning_effort).toBe('low');
+
+    const fetchMock2 = mockFetchOnce(async () =>
+      jsonResponse({ choices: [{ message: { content: 'x' } }] }),
+    );
+    await callOpenAI(baseSettings, [{ role: 'user', content: 'hi' }]);
+    const body2 = JSON.parse(
+      (fetchMock2.mock.calls[0] as unknown as [string, RequestInit])[1].body as string,
+    );
+    expect(body2.reasoning_effort).toBeUndefined();
+  });
+
   it('retries without /v1 on 404', async () => {
     let calls = 0;
     mockFetchOnce(async (url) => {
@@ -204,17 +224,16 @@ describe('stub fixtures', () => {
       expect(parsed.difficulty).toBe(d);
       expect(parsed.visible_test_cases.length).toBeGreaterThanOrEqual(1);
       expect(parsed.hidden_test_cases.length).toBeGreaterThanOrEqual(5);
-      expect(parsed.buggy_starter_code).toContain('int main');
       expect(parsed.reference_solution).toContain('int main');
-      // starter must not contain bug-hint comments
-      expect(parsed.buggy_starter_code).not.toMatch(/bug|fix me|todo/i);
+      // clean problems carry an intended approach (approach hints derive from it)
+      expect(parsed.intended_approach.length).toBeGreaterThan(10);
     }
   });
 
-  it('Easy fixture: starter differs from reference and has an edge-category hidden test', () => {
+  it('Easy fixture: edge-category hidden tests + a usable intended approach', () => {
     const raw = stubQuestion('Easy');
-    expect(raw.buggy_starter_code).not.toBe(raw.reference_solution);
     expect(raw.hidden_test_cases.some((t) => t.category === 'boundary')).toBe(true);
     expect(raw.hidden_test_cases.some((t) => t.category === 'large')).toBe(true);
+    expect(raw.intended_approach).toContain('greater than zero');
   });
 });

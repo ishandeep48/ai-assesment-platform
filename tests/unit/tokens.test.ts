@@ -164,6 +164,32 @@ describe('budgetedChat', () => {
     expect(sentBody(fn).max_tokens).toBe(OPERATION_BUDGETS.aiAssistant.outputTokens);
   });
 
+  it('sends max_tokens = min(outputTokensOverride, settings.maxTokens) when overridden', async () => {
+    // this is the seam the per-assessment aiMaxOutputTokens setting flows through
+    const fn = mockFetch(chatResponse('hi'));
+    await budgetedChat({
+      operation: 'aiAssistant',
+      settings,
+      messages: [{ role: 'user', content: 'hello' }],
+      jsonMode: false,
+      pinnedIndices: [0],
+      outputTokensOverride: 512,
+    });
+    expect(sentBody(fn).max_tokens).toBe(512);
+
+    // the override is still capped by the user's global max-tokens setting
+    const fn2 = mockFetch(chatResponse('hi'));
+    await budgetedChat({
+      operation: 'aiAssistant',
+      settings: { ...settings, maxTokens: 256 },
+      messages: [{ role: 'user', content: 'hello' }],
+      jsonMode: false,
+      pinnedIndices: [0],
+      outputTokensOverride: 512,
+    });
+    expect(sentBody(fn2).max_tokens).toBe(256);
+  });
+
   it('records actual usage when the server reports it', async () => {
     mockFetch(chatResponse('hi', 'stop', { prompt_tokens: 123, completion_tokens: 45 }));
     const r = await budgetedChat({

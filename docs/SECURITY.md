@@ -115,6 +115,35 @@ loudly in this state — the platform never pretends a question was validated.
   includes the candidate's own code and the chat history. Treat your LLM server's trust
   level accordingly.
 
+## The AI assistant (two contracts, one structural seam)
+
+The candidate-facing assistant runs under a per-assessment contract (`reference` = read-only
+C++ reference that helps the candidate understand and build but never writes their solution —
+the MAIN mode; `collaborative` = also generates/debugs/reviews code on request —
+EXPERIMENTAL). Both are enforced structurally, not just by prompting:
+
+- **Context seam:** the assistant's context is assembled exclusively from
+  candidate-visible fields (`formatProblemContext` / `buildAssistantContext`) — problem
+  fields, chat history, and the code the candidate's client sends. The reference solution,
+  bug explanations, hidden tests and scoring are never read into the assistant or the guard
+  in either mode; an automated leak test asserts this.
+- **Guard backstop:** every draft passes a context-aware BLOCK/PASS classification call
+  (per-contract prompt) before the candidate sees it. The guard fails OPEN on infrastructure
+  errors — safe precisely because the assistant structurally cannot see secrets, so a guard
+  outage can never expose confidential material.
+- **Read-only editor seam:** the assistant never writes to the candidate's code. The
+  `POST /api/assessments/:id/assistant/insert` endpoint only records that the candidate
+  explicitly inserted a generated block (an event attributed to the source message); the
+  code itself reaches the editor client-side and is persisted through the normal save path.
+  It executes nothing and accepts no code content for execution.
+- **Budget enforcement:** per-assessment token budget, per-response output cap and request
+  count are enforced server-side before each call; exhaustion blocks further requests (409)
+  while the conversation, editor and test runs stay usable. Blocked and failed attempts are
+  recorded as events; token figures are labelled actual vs estimated, never silently mixed.
+
+No new code-execution surface is introduced by the assistant: only the candidate's own
+final/working code is ever executed, through the same sandbox ladder as before.
+
 ## Resource limits (defaults)
 
 | Limit | Value |

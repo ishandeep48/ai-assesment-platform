@@ -1,33 +1,38 @@
-# Debugging Assessment Platform
+# AI-Assisted Coding Assessment Platform
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 ![Node.js ≥ 22.13](https://img.shields.io/badge/Node.js-%E2%89%A522.13-339933)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6)
 
-**Local-first web app for timed C++17 debugging assessments.** Generate a debugging
-challenge with your own LLM server, fix the buggy starter code in a Monaco editor under a
-countdown, and get scored transparently by a sandboxed runner — then export a self-contained
-Markdown report with an evaluator prompt for a deeper ChatGPT review.
+**Local-first web app for timed, AI-assisted C++17 coding assessments.** Generate a
+programming challenge with your own LLM server, write the solution from scratch in a Monaco
+editor with a guarded AI assistant at your side — under a countdown and a token budget — and
+get scored transparently by a sandboxed runner, then export a self-contained Markdown report
+with an evaluator prompt for a deeper ChatGPT review.
 
 Everything runs on your machine: **no cloud, no accounts, no telemetry, no CDN.**
 
 ## Highlights
 
 - **Three-stage question generation** — your LLM designs a concept, generates a strict-JSON
-  challenge (buggy starter + tests), and the platform validates it in the sandbox before you
-  ever see it. Works with any OpenAI- or Anthropic-compatible server, plus an offline `stub`
-  provider for testing.
+  challenge (statement, tests, reference solution — no starter code, no planted bug), and the
+  platform validates it in the sandbox before you ever see it. Works with any OpenAI- or
+  Anthropic-compatible server, plus an offline `stub` provider for testing.
 - **Sealed hidden tests** — hidden tests, the reference solution and scoring internals never
   reach the browser (or the AI assistant) before submission.
 - **Sandboxed execution** — Docker → bubblewrap → opt-in insecure fallback, auto-detected and
   loudly flagged. User code never runs inside the server process.
 - **Timed assessment loop** — run visible tests as often as you like, progressive hints that
   cost points, revise & resubmit, auto-submit on timeout.
-- **AI assistant that doesn't do your job** — an optional, read-only C++ reference behind a
-  context-aware guard (details below).
-- **12-section Markdown report** — work history with diffs, scoring breakdown, reference
-  solution + bug analysis, assistant usage, and an evaluator system prompt. Download it or
-  copy it to your clipboard in one click (Windows and Linux).
+- **AI assistant, two contracts** — an optional assistant per assessment: the main *read-only*
+  C++ reference (helps you understand and build — never writes your solution) and the
+  experimental *collaborative* assistant (also generates, debugs and reviews code on request).
+  Both sit behind a context-aware guard, work inside a configurable token budget / request
+  cap, and can never see hidden tests or the reference solution.
+- **14-section Markdown report** — full AI conversation with per-message token usage, code
+  evolution with diffs, scoring breakdown, collaboration analysis, reference solution +
+  explanation, and an evaluator system prompt. Download it or copy it to your clipboard in
+  one click (Windows and Linux).
 - **History & analytics** — a filterable question archive and a server-side performance
   dashboard: completion rate, streaks, score trends, per-difficulty and per-topic
   breakdowns — all charts hand-rolled SVG & CSS.
@@ -46,10 +51,10 @@ Dark is the default identity; the light theme gets the same care.
 *The workbench — problem brief, Monaco editor with the fix applied, 2/2 visible tests passing.*
 
 ![Workbench with the AI assistant pane open](docs/screenshots/workbench-assistant-dark.png)
-*The AI-assistant pane open beside the editor — reference answers while you fix, never the fix itself.*
+*The AI-assistant pane open beside the editor — collaboration or reference help, inside the token budget, never the sealed answers.*
 
 ![Results in the dark theme](docs/screenshots/results-dark.png)
-*Results — the score breakdown and the start of the 12-section report.*
+*Results — the score breakdown and the start of the 14-section report.*
 
 ![Dashboard in the dark theme](docs/screenshots/dashboard-dark.png)
 *Dashboard — assessments in flight and completed.*
@@ -68,30 +73,41 @@ flowchart LR
 ```
 
 1. **Configure** — pick difficulty, test counts and duration; optionally enable the AI
-   assistant or the educational reveal. Defaults are configurable in Settings.
+   assistant (read-only reference — the main mode — or the experimental collaborative mode),
+   its token budget / per-response cap / request limit / reasoning level, or the educational
+   reveal. Defaults are configurable in Settings.
 2. **Generate** — a three-stage pipeline runs on your LLM: *ideation* (design the concept) →
-   *generation* (strict-JSON challenge: buggy starter, visible + hidden tests, reference
-   solution) → *validation* (the sandbox compiles the starter and runs the reference; the
-   starter must fail ≥1 visible test — a logical bug, never a crash — and expectations are
-   auto-repaired against real output). Rejected questions are regenerated with the errors fed
-   back, and generation can be cancelled at any time.
-3. **Workbench** — a resizable three-panel IDE: problem brief, Monaco editor over the
-   test/output panel, and the optional assistant pane.
+   *generation* (strict-JSON challenge: statement, visible + hidden tests, reference
+   solution) → *validation* (the sandbox runs the reference solution as the single oracle on
+   every test; expectations are auto-repaired against its real output). Rejected questions
+   are regenerated with the errors fed back, and generation can be cancelled at any time.
+3. **Workbench** — a resizable three-panel IDE: problem brief, Monaco editor (which starts
+   EMPTY — you write the solution) over the test/output panel, and the optional assistant
+   pane.
 4. **Submit** — hidden tests run sealed; the score is computed from visible + hidden results,
    hints taken and time used.
-5. **Report** — a self-contained 12-section Markdown document plus an evaluator system prompt
+5. **Report** — a self-contained 14-section Markdown document plus an evaluator system prompt
    you can paste into a fresh ChatGPT session.
 
-### The assistant contract
+### The assistant contracts
 
-The AI assistant (optional, per assessment) is a **read-only C++ reference**: it answers
-syntax, standard-library, algorithm and error-message questions and neutrally explains what
-your code does. It will **never help you reason toward the bug, reveal or confirm the bug or
-its location, or write the fix** — finding it is your job. A **context-aware guard** reviews
-every reply against your actual code and the problem (it never sees the secrets) and blocks
-drafts that give the answer away or coach you toward it. The assistant never sees the
-reference solution or hidden tests, and the model's internal reasoning never appears in the
-chat. Its usage is recorded in the report.
+The AI assistant (optional, per assessment) runs under one of two contracts:
+
+- **Read-only reference** (main mode): it helps you understand the problem, C++ syntax,
+  concepts, algorithms and error messages, and neutrally explains what code does — but it
+  will **never write your solution and never judge your code**. The AI helps; the program is
+  yours to write.
+- **Collaborative** (experimental): it also **generates code on request**, debugs and reviews
+  your code, and suggests edge cases — inside the assessment's token budget. It never claims
+  to have run your code, never claims a solution passes, and never edits your buffer:
+  generated code enters the editor only when you explicitly click *Insert into editor*
+  (recorded as an event).
+
+A **context-aware guard** reviews every reply against your actual code and the problem (it
+never sees the secrets) and blocks drafts that violate the active contract. The assistant
+never sees the reference solution or hidden tests in either mode, and the model's internal
+reasoning never appears in the chat. Usage (tokens, requests, blocks, insertions) is
+recorded per message and summarised in the report.
 
 ### Routes
 

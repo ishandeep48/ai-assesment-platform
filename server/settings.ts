@@ -1,6 +1,6 @@
 import { getDb, queryOne } from './db.js';
 import { DEFAULT_LLM_SETTINGS } from '../shared/types.js';
-import type { LlmSettings } from '../shared/types.js';
+import type { AssistantMode, LlmSettings } from '../shared/types.js';
 import { parseLlmSettings } from '../shared/schemas.js';
 
 const LLM_KEY = 'llm';
@@ -10,6 +10,8 @@ export interface AppSettings {
   hintPenaltyEach: number;
   /** Pre-selected AI-assistance toggle on the New assessment page. */
   defaultAiAssistance: boolean;
+  /** Pre-selected assistant contract mode on the New assessment page. */
+  defaultAiAssistanceMode: AssistantMode;
   /** Pre-selected educational-reveal toggle on the New assessment page. */
   defaultRevealHiddenAfter: boolean;
 }
@@ -17,6 +19,8 @@ export interface AppSettings {
 const DEFAULT_APP: AppSettings = {
   hintPenaltyEach: 5,
   defaultAiAssistance: false,
+  // Read-only reference is the main contract; collaborative is experimental.
+  defaultAiAssistanceMode: 'reference',
   defaultRevealHiddenAfter: false,
 };
 

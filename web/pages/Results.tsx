@@ -318,6 +318,61 @@ export default function Results() {
         </div>
       )}
 
+      {view.aiBudget && (
+        <div className="card" style={{ marginBottom: 16 }}>
+          <h2 className="section-title" style={{ marginTop: 0 }}>
+            AI assistant usage
+          </h2>
+          <div className="kv-row">
+            <span className="kv-key">Assistance mode</span>
+            <span>{view.aiBudget.mode}</span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">Token budget</span>
+            <span>
+              {view.aiBudget.usedTokens.toLocaleString()} /{' '}
+              {view.aiBudget.totalTokens.toLocaleString()} used ·{' '}
+              {view.aiBudget.remainingTokens.toLocaleString()} remaining
+              {view.aiBudget.exhausted ? ` · exhausted (${view.aiBudget.exhausted} limit)` : ''}
+            </span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">Requests</span>
+            <span>
+              {view.aiBudget.requestsUsed} / {view.aiBudget.requestsMax} · cap{' '}
+              {view.aiBudget.perResponseLimit} output tokens/reply
+            </span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">Reasoning</span>
+            <span>
+              {view.aiBudget.reasoningLevel}
+              {view.aiBudget.reasoningLevel !== 'off' && !view.aiBudget.reasoningApplied && (
+                <span className="muted"> — not applied by this endpoint/client</span>
+              )}
+            </span>
+          </div>
+          <div className="kv-row">
+            <span className="kv-key">Recorded turns</span>
+            <span>
+              {view.aiBudget.blockedTurns} blocked by answer protection ·{' '}
+              {view.aiBudget.codeGeneratedTurns} with code · {view.aiBudget.codeInserts} inserted
+              into editor
+              {view.aiBudget.estimatedTurns > 0 && (
+                <span className="muted">
+                  {' '}
+                  · {view.aiBudget.estimatedTurns} estimated
+                </span>
+              )}
+            </span>
+          </div>
+          <p className="muted" style={{ fontSize: 'var(--text-xs)', marginTop: 12, marginBottom: 0 }}>
+            Per-request figures (actual vs estimated), the full conversation and the collaboration
+            analysis are in the Markdown report.
+          </p>
+        </div>
+      )}
+
       <div className="card">
         <h2 className="section-title" style={{ marginTop: 0 }}>
           Session facts

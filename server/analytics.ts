@@ -1,4 +1,4 @@
-import { queryAll } from './db.js';
+import { queryAll, queryOne } from './db.js';
 import type {
   AnalyticsView,
   AnalyticsGroup,
@@ -143,6 +143,14 @@ export function getAnalytics(): AnalyticsView {
   const assistantBlocked = count(
     'SELECT COUNT(*) AS c FROM assistant_messages WHERE blocked = 1',
   );
+  const assistantTurns = count(
+    "SELECT COUNT(*) AS c FROM assistant_messages WHERE role = 'assistant'",
+  );
+  const aiTokensRow = queryOne<{ s: number | bigint | null }>(
+    `SELECT SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) AS s
+     FROM assistant_messages WHERE role = 'assistant'`,
+  );
+  const aiTokensUsed = Number(aiTokensRow?.s ?? 0);
 
   // Most-missed hidden-test categories: aggregate hidden runs' failed results.
   const testCat = new Map<number, TestCategory>();
@@ -190,6 +198,8 @@ export function getAnalytics(): AnalyticsView {
     componentAverages,
     hintsUsed,
     assistantBlocked,
+    assistantTurns,
+    aiTokensUsed,
     missedCategories,
   };
 }

@@ -38,6 +38,11 @@ const config: AssessmentConfig = {
   maxAttempts: 1,
   hintsEnabled: false,
   aiAssistanceEnabled: false,
+  aiAssistanceMode: 'collaborative',
+  aiTokenBudget: 50_000,
+  aiMaxOutputTokens: 1_024,
+  aiMaxRequests: 30,
+  aiReasoningLevel: 'off',
   revealHiddenAfter: false,
 };
 
@@ -110,7 +115,7 @@ describe('generation prompt (stage 2) embeds the blueprint', () => {
     const user = msgs[1].content;
     expect(user).toContain('REALIZE EXACTLY THIS CONCEPT');
     expect(user).toContain('Sum of Positives');
-    expect(user).toContain('reads one element past the end'); // bug_nature carried through
+    expect(user).toContain('adding each element greater than zero'); // intended_approach carried through
   });
 
   it('omits the realize block when no blueprint is given', () => {

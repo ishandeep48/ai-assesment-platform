@@ -3,7 +3,7 @@ import { getDb, queryOne } from './db.js';
 import { logEvent, newId } from './events.js';
 import { SandboxSession, normalizeOutput } from './sandbox/index.js';
 import type { GeneratedQuestionRaw } from '../shared/schemas.js';
-import type { AssessmentConfig, GeneratedTestCase, TestCategory } from '../shared/types.js';
+import type { AssessmentConfig, TestCategory } from '../shared/types.js';
 
 export class QuestionValidationError extends Error {
   constructor(message: string) {
@@ -30,16 +30,17 @@ const RUN_LIMITS = { cpuSec: 2, memKb: 524288 }; // 2s CPU, 512MB
 
 /**
  * Validate a generated question end-to-end in the sandbox before it may become
- * an assessment: reference compiles and runs cleanly on every test, starter
- * compiles and fails >= 1 visible test without crashing/hanging.
+ * an assessment: the reference solution must compile and run cleanly on every
+ * test — it is the single oracle. There is no starter code and no planted bug
+ * (the candidate writes the solution from scratch), so no debugging-hook check
+ * exists.
  *
  * Test expectations are repaired against execution: LLMs are unreliable at
  * mentally computing expected outputs, but the reference solution IS the oracle
  * — if it compiles and runs cleanly, its actual output replaces the model's
  * claimed expectation on every test it disagrees with (visible AND hidden),
- * logged as `expectations_auto_repaired`. The debugging hook is then verified
- * against those repaired expectations. A reference that fails to compile,
- * crashes, or hangs is still rejected outright (no ground truth available).
+ * logged as `expectations_auto_repaired`. A reference that fails to compile,
+ * crashes, or hangs is rejected outright (no ground truth available).
  */
 export async function validateGeneratedQuestion(
   assessmentId: string,
@@ -48,7 +49,7 @@ export async function validateGeneratedQuestion(
   const db = getDb();
 
   const contentHash = createHash('sha256')
-    .update(raw.buggy_starter_code + '\n---\n' + raw.problem_statement + '\n---\n' + raw.title)
+    .update(raw.reference_solution + '\n---\n' + raw.problem_statement + '\n---\n' + raw.title)
     .digest('hex');
 
   // Dedupe against history (same content hash or same title). Skippable via
@@ -67,8 +68,6 @@ export async function validateGeneratedQuestion(
   }
 
   // --- reference: must compile and run cleanly on every test; it is the oracle ---
-  // Runs BEFORE the starter check so the debugging-hook verification below uses
-  // the reference's actual outputs, not the model's (often mis-computed) claims.
   type RawTest = GeneratedQuestionRaw['visible_test_cases'][number];
   const allTests: { kind: 'visible' | 'hidden'; t: RawTest }[] = [
     ...raw.visible_test_cases.map((t) => ({ kind: 'visible' as const, t })),
@@ -125,50 +124,6 @@ export async function validateGeneratedQuestion(
     });
   }
 
-  // --- starter: must compile, must fail >=1 visible test, must not crash/hang ---
-  // Checked against the (now repaired) visible expectations, so the debugging
-  // hook is verified against what a correct program actually prints.
-  const starterSession = await SandboxSession.create(raw.buggy_starter_code);
-  try {
-    const compile = await starterSession.compile();
-    if (!compile.ok) {
-      throw new QuestionValidationError(
-        `Starter code does not compile (bugs must be logical, not syntactic):\n${compile.output.slice(0, 800)}`,
-      );
-    }
-    const visibleTests: GeneratedTestCase[] = raw.visible_test_cases.map((t) => ({
-      input: t.input,
-      expectedOutput: t.expected_output,
-      category: (t.category ?? 'normal') as TestCategory,
-    }));
-    let starterFailures = 0;
-    let visibleTestNumber = 0;
-    for (const t of visibleTests) {
-      visibleTestNumber++;
-      const run = await starterSession.run(t.input, RUN_LIMITS);
-      if (run.timedOut || run.error) {
-        throw new QuestionValidationError(
-          `Starter code crashes or hangs on visible test #${visibleTestNumber} (input: ` +
-            `${JSON.stringify(t.input.slice(0, 60))}) — ${run.error ?? `exit ${run.exitCode}`}. A ` +
-            'debugging-challenge bug must make the program print WRONG OUTPUT, never crash, hang, or ' +
-            'access memory out of bounds; replace it with a logical error such as a wrong index, ' +
-            'off-by-one condition, or incorrect formula.',
-        );
-      }
-      if (normalizeOutput(run.stdout) !== normalizeOutput(t.expectedOutput)) starterFailures++;
-    }
-    if (starterFailures === 0) {
-      throw new QuestionValidationError(
-        'Starter code passes every visible test — the challenge has no debugging hook. The ' +
-          'buggy starter must produce WRONG OUTPUT on at least one visible test case (the ' +
-          'candidate must be able to detect the bug from the visible tests); a bug that only ' +
-          'affects hidden or edge cases is not enough.',
-      );
-    }
-  } finally {
-    await starterSession.dispose();
-  }
-
   // --- persist ---
   const questionId = newId();
   const median =
@@ -191,9 +146,11 @@ export async function validateGeneratedQuestion(
     raw.constraints,
     raw.expected_behaviour,
     raw.intended_approach,
-    raw.buggy_starter_code,
+    // Clean problems: no starter code, no planted bug. The columns remain for
+    // pre-transformation questions (old assessments stay readable as-is).
+    '',
     raw.reference_solution,
-    JSON.stringify(raw.bug_explanations),
+    '[]',
     raw.difficulty,
     raw.topic,
     raw.expected_time_complexity,

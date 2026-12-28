@@ -90,19 +90,27 @@ describe.skipIf(!hasSandbox)('full assessment lifecycle (stub LLM + real sandbox
     expect(q.reference_code).toContain('int main'); // reference exists server-side
   });
 
-  it('starts the assessment and runs visible tests against the buggy starter', async () => {
+  it('starts the assessment with an empty editor (clean problem, no starter)', async () => {
     startAssessment(assessmentId);
     const view = getAssessmentView(assessmentId);
     expect(view.status).toBe('IN_PROGRESS');
-    expect(view.workingCode).toBe(getQuestionRow(questionId)!.starter_code);
+    // clean problem: there is no starter code — the candidate writes the solution
+    expect(view.workingCode).toBe('');
+    expect(getQuestionRow(questionId)!.starter_code).toBe('');
+  });
 
+  it('records a failing visible run when the written code is wrong', async () => {
+    // a compiling-but-wrong attempt written by the candidate (not a planted bug)
+    saveCode(
+      assessmentId,
+      `#include <iostream>\nusing namespace std;\n\nint main() {\n    int n;\n    if (!(cin >> n)) return 0;\n    int count = 0;\n    for (int i = 0; i < n; i++) {\n        int x;\n        cin >> x;\n        if (x >= 0) {\n            count++;\n        }\n    }\n    cout << count << endl;\n    return 0;\n}\n`,
+    );
     const run = await runVisibleTestsAsync(assessmentId);
     expect(run.compileOk).toBe(true);
     expect(run.results.length).toBe(2);
     const failed = run.results.filter((r) => !r.passed);
-    expect(failed.length).toBeGreaterThanOrEqual(1); // starter must fail something
-    // the Easy fixture bug: x >= 0 counts zero -> test with a zero fails
-    expect(failed.some((r) => r.actual !== null)).toBe(true);
+    expect(failed.length).toBeGreaterThanOrEqual(1);
+    expect(getEvents(assessmentId).map((e) => e.type)).toContain('tests_failed');
   });
 
   it('records compile failures as events when code does not compile', async () => {
@@ -114,11 +122,10 @@ describe.skipIf(!hasSandbox)('full assessment lifecycle (stub LLM + real sandbox
     expect(events).toContain('compile_failed');
   });
 
-  it('applies a fix, passes visible tests, submits, and evaluates hidden tests', async () => {
-    const starter = getQuestionRow(questionId)!.starter_code;
-    const fixed = starter.replace('if (x >= 0)', 'if (x > 0)');
-    expect(fixed).not.toBe(starter);
-    saveCode(assessmentId, fixed);
+  it('writes the solution, passes visible tests, submits, and evaluates hidden tests', async () => {
+    // the candidate writes the correct solution (the reference IS the oracle)
+    const solution = getQuestionRow(questionId)!.reference_code;
+    saveCode(assessmentId, solution);
 
     const run = await runVisibleTestsAsync(assessmentId);
     expect(run.compileOk).toBe(true);
@@ -135,30 +142,32 @@ describe.skipIf(!hasSandbox)('full assessment lifecycle (stub LLM + real sandbox
     const view = getAssessmentView(assessmentId);
     expect(view.status).toBe('REPORT_GENERATED');
     expect(view.hiddenSummary?.passed).toBe(6);
-    expect(view.finalCode).toBe(fixed);
+    expect(view.finalCode).toBe(solution);
     expect(view.reportReady).toBe(true);
   });
 
-  it('produces a complete 12-section report with the evaluator system prompt', async () => {
+  it('produces a complete 14-section report with the evaluator system prompt', async () => {
     const { getReport } = await import('../../server/assessments.js');
     const report = getReport(assessmentId)!;
     expect(report).not.toBeNull();
-    expect(report.filename).toMatch(/^debugging_assessment_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}\.md$/);
+    expect(report.filename).toMatch(/^ai_assisted_coding_assessment_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}\.md$/);
     const md = report.markdown;
     const sections = [
       '## 1. Evaluation Instructions for ChatGPT',
       'SYSTEM PROMPT — BEGIN',
       '## 2. Assessment Metadata',
-      '## 3. Original Question',
-      '## 4. Original Buggy Code (starter)',
-      "## 5. Candidate's Work History",
-      '## 6. Test Execution History',
-      '## 7. Final Submitted Code',
-      '## 8. Evaluation Results',
-      '## 9. Reference Solution and Bug Analysis',
-      '## 10. Performance Analysis',
-      '## 11. Questions for the ChatGPT Evaluator',
-      '## 12. Recommended Next Exercises',
+      '## 3. Original Problem Statement',
+      "## 4. Candidate's Initial Approach",
+      '## 5. Complete AI Conversation',
+      '## 6. Token Usage',
+      '## 7. Code Evolution',
+      '## 8. Test Execution History',
+      '## 9. Final Submitted Code',
+      '## 10. Objective Evaluation',
+      '## 11. AI Collaboration Analysis Data',
+      '## 12. Reference Solution and Explanation',
+      '## 13. Questions for the ChatGPT Evaluator',
+      '## 14. Personalised Improvement Plan',
     ];
     for (const s of sections) {
       expect(md.includes(s), `report missing: ${s}`).toBe(true);
@@ -169,6 +178,8 @@ describe.skipIf(!hasSandbox)('full assessment lifecycle (stub LLM + real sandbox
     expect(md.includes('ASSESSMENT-AUTHORITATIVE REFERENCE MATERIAL')).toBe(true);
     // work history includes diffs between snapshots
     expect(md.includes('```diff')).toBe(true);
+    // AI assistance was disabled for this fixture -> the conversation section says so
+    expect(md.includes('AI assistance was disabled for this assessment — no conversation exists.')).toBe(true);
   });
 
   it('records snapshots and the full event log', () => {

@@ -32,6 +32,11 @@ const config: AssessmentConfig = {
   maxAttempts: 1,
   hintsEnabled: false,
   aiAssistanceEnabled: false,
+  aiAssistanceMode: 'collaborative',
+  aiTokenBudget: 50_000,
+  aiMaxOutputTokens: 1_024,
+  aiMaxRequests: 30,
+  aiReasoningLevel: 'off',
   revealHiddenAfter: false,
 };
 

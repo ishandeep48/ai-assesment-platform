@@ -17,6 +17,56 @@ describe('assessment config', () => {
     expect(c.revealHiddenAfter).toBe(false);
   });
 
+  it('applies AI-assessment budget defaults', () => {
+    const c = parseConfig({});
+    expect(c.aiAssistanceMode).toBe('reference');
+    expect(c.aiTokenBudget).toBe(50_000);
+    expect(c.aiMaxOutputTokens).toBe(1_024);
+    expect(c.aiMaxRequests).toBe(30);
+    expect(c.aiReasoningLevel).toBe('off');
+  });
+
+  it('validates the AI budget knobs', () => {
+    expect(() => parseConfig({ aiAssistanceMode: 'nope' })).toThrow();
+    expect(() => parseConfig({ aiTokenBudget: 10 })).toThrow();
+    expect(() => parseConfig({ aiTokenBudget: 1_000_000 })).toThrow();
+    expect(() => parseConfig({ aiMaxOutputTokens: 10 })).toThrow();
+    expect(() => parseConfig({ aiMaxOutputTokens: 100_000 })).toThrow();
+    expect(() => parseConfig({ aiMaxRequests: 0 })).toThrow();
+    expect(() => parseConfig({ aiReasoningLevel: 'maximum' })).toThrow();
+    const c = parseConfig({
+      aiAssistanceMode: 'reference',
+      aiTokenBudget: 20_000,
+      aiMaxOutputTokens: 512,
+      aiMaxRequests: 5,
+      aiReasoningLevel: 'low',
+    });
+    expect(c.aiAssistanceMode).toBe('reference');
+    expect(c.aiTokenBudget).toBe(20_000);
+    expect(c.aiMaxOutputTokens).toBe(512);
+    expect(c.aiMaxRequests).toBe(5);
+    expect(c.aiReasoningLevel).toBe('low');
+  });
+
+  it('keeps old config payloads readable (missing AI fields fall back to defaults)', () => {
+    // a pre-transformation config_json row must still parse
+    const legacy = {
+      difficulty: 'Easy',
+      language: 'cpp17',
+      topic: 'Arrays',
+      visibleCount: 2,
+      hiddenCount: 6,
+      durationMin: 20,
+      maxAttempts: 1,
+      hintsEnabled: false,
+      aiAssistanceEnabled: true,
+      revealHiddenAfter: false,
+    };
+    const c = parseConfig(legacy);
+    expect(c.aiAssistanceMode).toBe('reference');
+    expect(c.aiTokenBudget).toBe(50_000);
+  });
+
   it('rejects out-of-range values', () => {
     expect(() => parseConfig({ durationMin: 1 })).toThrow();
     expect(() => parseConfig({ hiddenCount: 2 })).toThrow();
@@ -53,12 +103,10 @@ describe('generated question schema', () => {
     output_format: 'one integer',
     constraints: 'n <= 100',
     expected_behaviour: 'returns the answer',
-    buggy_starter_code: 'int main() { return 0; }',
     intended_approach: 'direct computation',
     reference_solution: 'int main() { return 0; }',
     visible_test_cases: [{ input: '1\n', expected_output: '1' }],
     hidden_test_cases: [{ input: '2\n', expected_output: '2', category: 'boundary' }],
-    bug_explanations: [{ description: 'wrong operator', fix: 'use >=' }],
     difficulty: 'Easy',
     topic: 'Arrays',
     expected_time_complexity: 'O(n)',

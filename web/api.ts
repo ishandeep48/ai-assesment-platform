@@ -4,6 +4,7 @@ import type {
   AssessmentSummary,
   AssessmentView,
   AssistantTokenUsage,
+  AiBudgetView,
   HintRecord,
   ScoreResult,
   VisibleTestResult,
@@ -58,7 +59,12 @@ export interface SandboxStatusView {
 
 export interface SettingsView {
   llm: PublicLlmSettings;
-  app: { hintPenaltyEach: number; defaultAiAssistance: boolean; defaultRevealHiddenAfter: boolean };
+  app: {
+    hintPenaltyEach: number;
+    defaultAiAssistance: boolean;
+    defaultAiAssistanceMode: 'reference' | 'collaborative';
+    defaultRevealHiddenAfter: boolean;
+  };
 }
 
 export interface RunOutcomeView {
@@ -85,6 +91,14 @@ export interface AssistantMessage {
   role: 'user' | 'assistant';
   content: string;
   blocked: boolean;
+  /** Per-turn token figures (assistant rows); estimates are flagged. */
+  inputTokens: number | null;
+  outputTokens: number | null;
+  tokensEstimated: boolean;
+  model: string;
+  durationMs: number | null;
+  codeGenerated: boolean;
+  copiedToEditor: boolean;
 }
 
 export const api = {
@@ -128,10 +142,26 @@ export const api = {
   hint: (id: string) => http<HintRecord>(`/api/assessments/${id}/hints`, { method: 'POST' }),
   assistantHistory: (id: string) =>
     http<{ messages: AssistantMessage[] }>(`/api/assessments/${id}/assistant`),
-  assistantAsk: (id: string, message: string, code: string) =>
-    http<{ reply: string; blocked: boolean; usage: AssistantTokenUsage | null }>(`/api/assessments/${id}/assistant`, {
+  assistantAsk: (
+    id: string,
+    message: string,
+    code: string,
+  ) =>
+    http<{
+      reply: string;
+      blocked: boolean;
+      usage: AssistantTokenUsage | null;
+      messageId: number;
+      budget: AiBudgetView;
+    }>(`/api/assessments/${id}/assistant`, {
       method: 'POST',
       body: JSON.stringify({ message, code }),
+    }),
+  /** Attribute an explicit copy-to-editor insertion to an assistant message. */
+  assistantInsert: (id: string, assistantMessageId: number) =>
+    http<{ ok: boolean }>(`/api/assessments/${id}/assistant/insert`, {
+      method: 'POST',
+      body: JSON.stringify({ assistantMessageId }),
     }),
   retryGeneration: (id: string) =>
     http<{ started: boolean }>(`/api/assessments/${id}/retry-generation`, { method: 'POST' }),
@@ -149,6 +179,13 @@ export function fmtTime(ms: number | null): string {
   const sec = s % 60;
   const p = (n: number) => String(n).padStart(2, '0');
   return h > 0 ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
+}
+
+export function fmtTokens(n: number): string {
+  if (n >= 100_000) return `${Math.round(n / 1000)}k`;
+  if (n >= 10_000) return `${(n / 1000).toFixed(0)}k`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1)}k`;
+  return String(n);
 }
 
 export function fmtDate(ts: number | null): string {

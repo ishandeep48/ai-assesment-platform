@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import Editor from '@monaco-editor/react';
+import type { editor as monacoEditor } from 'monaco-editor';
 import { dapMonacoTheme } from '../monaco-setup';
 import {
   Play,
@@ -17,8 +18,9 @@ import {
   Sparkles,
   ShieldCheck,
   Copy,
+  ArrowDownToLine,
 } from 'lucide-react';
-import { api, fmtTime, type AssistantMessage } from '../api';
+import { api, fmtTime, fmtTokens, type AssistantMessage } from '../api';
 import type { AssessmentView, AssistantTokenUsage } from '@shared/types';
 import { ConfirmDialog, ErrorNote, TestStrip } from '../App';
 
@@ -121,7 +123,16 @@ function renderInline(text: string): React.ReactNode[] {
   return out;
 }
 
-function MessageBody({ content }: { content: string }) {
+function MessageBody({
+  content,
+  onInsert,
+}: {
+  content: string;
+  /** When provided (persisted assistant message), each code block gets an
+   *  explicit "Insert into editor" action — the assistant never writes to the
+   *  editor on its own. */
+  onInsert?: (code: string) => void;
+}) {
   const segs = splitCode(content);
   return (
     <>
@@ -132,7 +143,20 @@ function MessageBody({ content }: { content: string }) {
           <div className="chat-code" key={i}>
             <div className="chat-code-head">
               <span>{s.lang}</span>
-              <CopyButton text={s.code} />
+              <span style={{ display: 'inline-flex', gap: 8 }}>
+                {onInsert && (
+                  <button
+                    type="button"
+                    className="copy-btn"
+                    onClick={() => onInsert(s.code)}
+                    aria-label="Insert this code block into the editor at the cursor"
+                  >
+                    <ArrowDownToLine size={12} aria-hidden="true" />
+                    Insert into editor
+                  </button>
+                )}
+                <CopyButton text={s.code} />
+              </span>
             </div>
             <pre>{highlightCpp(s.code)}</pre>
           </div>
@@ -146,6 +170,17 @@ function MessageBody({ content }: { content: string }) {
 
 const clamp = (n: number, min: number, max: number) => Math.min(max, Math.max(min, n));
 
+/** Default usage fields for optimistic chat bubbles (server rows overwrite them). */
+const EMPTY_USAGE_FIELDS = {
+  inputTokens: null,
+  outputTokens: null,
+  tokensEstimated: false,
+  model: '',
+  durationMs: null,
+  codeGenerated: false,
+  copiedToEditor: false,
+} as const;
+
 export default function Workbench() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -158,6 +193,8 @@ export default function Workbench() {
   const [expandedTest, setExpandedTest] = useState<number | null>(null);
   const saveTimer = useRef<number | null>(null);
   const lastSaved = useRef<string>('');
+  // Monaco instance handle, for the assistant's explicit insert-into-editor action.
+  const editorRef = useRef<monacoEditor.IStandaloneCodeEditor | null>(null);
   // Latest editor text. The save path reads this ref (not the `code` state) so a
   // debounced timer that captured an older render still persists exactly what is
   // on screen — this is what stops the editor rewinding while typing.
@@ -414,21 +451,66 @@ export default function Workbench() {
     // Optimistic user bubble; negative ids cannot collide with server ids.
     setChat((c) => [
       ...c,
-      { id: -Date.now(), ts: Date.now(), role: 'user' as const, content: message, blocked: false },
+      {
+        id: -Date.now(),
+        ts: Date.now(),
+        role: 'user' as const,
+        content: message,
+        blocked: false,
+        ...EMPTY_USAGE_FIELDS,
+      },
     ]);
     try {
       const r = await api.assistantAsk(id, message, code);
       setChat((c) => [
         ...c,
-        { id: Date.now(), ts: Date.now(), role: 'assistant' as const, content: r.reply, blocked: r.blocked },
+        {
+          // The server id keeps copy-to-editor attribution possible.
+          id: r.messageId,
+          ts: Date.now(),
+          role: 'assistant' as const,
+          content: r.reply,
+          blocked: r.blocked,
+          ...EMPTY_USAGE_FIELDS,
+        },
       ]);
       setTokenUsage(r.usage);
     } catch (e) {
       setError(e);
       setChat((c) => c.slice(0, -1)); // drop the optimistic bubble on failure
       setChatInput(message);
+      // A budget-exhaustion 409 must show its banner promptly — pull the fresh
+      // budget state instead of waiting for the next poll.
+      void refresh();
     } finally {
       setChatBusy(false);
+    }
+  };
+
+  /** Explicit candidate action: insert an AI code block at the editor cursor.
+   *  The buffer change flows through the normal debounced save + snapshot path;
+   *  this call only records the attribution to the source message. */
+  const insertIntoEditor = async (messageId: number, block: string) => {
+    if (!id) return;
+    const ed = editorRef.current;
+    if (!ed) return;
+    const pos = ed.getPosition() ?? { lineNumber: 1, column: 1 };
+    ed.executeEdits('ai-insert', [
+      {
+        range: {
+          startLineNumber: pos.lineNumber,
+          startColumn: pos.column,
+          endLineNumber: pos.lineNumber,
+          endColumn: pos.column,
+        },
+        text: `${block}\n`,
+      },
+    ]);
+    ed.focus();
+    try {
+      await api.assistantInsert(id, messageId);
+    } catch (e) {
+      setError(e);
     }
   };
 
@@ -701,6 +783,18 @@ export default function Workbench() {
               {fmtTime(displayedRemaining)}
             </span>
           )}
+          {view.aiBudget && (view.status === 'IN_PROGRESS' || view.status === 'EVALUATED') && (
+            <span
+              className={`budget-chip${view.aiBudget.remainingTokens <= 0 || view.aiBudget.exhausted ? ' low' : ''}`}
+              title="Remaining AI token budget and requests (the assistant is blocked once either is exhausted)"
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              <span className="sr-only">AI budget remaining: </span>
+              {fmtTokens(view.aiBudget.remainingTokens)}/{fmtTokens(view.aiBudget.totalTokens)}
+              {' · '}
+              {view.aiBudget.requestsUsed}/{view.aiBudget.requestsMax} req
+            </span>
+          )}
         </div>
         <div className="pane-scroll">
           <h2 className="problem-title">{q.title}</h2>
@@ -804,7 +898,11 @@ export default function Workbench() {
                 className={`btn btn-sm ${assistantOpen ? 'btn-secondary' : 'btn-ghost'}`}
                 aria-expanded={assistantOpen}
                 onClick={() => setAssistantOpen((o) => !o)}
-                title="Read-only AI assistant — explains code and syntax, never reveals the answer"
+                title={
+                  view.aiBudget?.mode === 'collaborative'
+                    ? 'AI coding assistant (experimental) — explains, debugs, reviews and generates code on request, inside the token budget'
+                    : 'Read-only AI assistant — helps you understand and build; never writes your solution'
+                }
               >
                 <Sparkles size={13} aria-hidden="true" />
                 AI assistant
@@ -860,6 +958,7 @@ export default function Workbench() {
               value={code}
               onChange={onCodeChange}
               onMount={(editor) => {
+                editorRef.current = editor;
                 // Exposed for automated UI tests (tests/e2e); harmless in production.
                 (window as unknown as { __dapEditor?: unknown }).__dapEditor = editor;
               }}
@@ -1030,9 +1129,14 @@ export default function Workbench() {
             </span>
             <span
               className="assist-level"
-              title="Read-only assistance: explains code and syntax. It can never reveal the bug, the correct logic, or the fix."
+              title={
+                view.aiBudget?.mode === 'collaborative'
+                  ? 'Experimental collaborative mode: generates, reviews and debugs code on request within the token budget. It cannot see hidden tests or the reference solution, never claims to have run code, and never edits your buffer — insertions are always your explicit action.'
+                  : 'Read-only reference: helps you understand the problem, syntax, concepts and errors. It never writes your solution and never judges your code — the program is yours to write.'
+              }
             >
-              <ShieldCheck size={10} aria-hidden="true" /> guarded
+              <ShieldCheck size={10} aria-hidden="true" />{' '}
+              {view.aiBudget?.mode === 'collaborative' ? 'collaborative · experimental' : 'guarded'}
             </span>
             <div style={{ flex: 1 }} />
             <button
@@ -1046,10 +1150,9 @@ export default function Workbench() {
           </div>
           <div className="chat-scroll">
             <p className="chat-note">
-              The assistant sees only the code you share and the problem statement. It cannot see
-              hidden tests or the reference solution. It is a read-only C++ reference — it answers
-              syntax and concept questions and explains what your code does, but it will not reveal
-              the bug, help you reason toward it, or write the solution for you.
+              {view.aiBudget?.mode === 'collaborative'
+                ? 'The assistant sees only the code you share and the problem statement. It cannot see hidden tests or the reference solution, it never runs your code or claims it passes, and it never edits your buffer — generated code enters the editor only when you explicitly insert it. Replies count against the token budget shown below.'
+                : 'The assistant sees only the code you share and the problem statement. It cannot see hidden tests or the reference solution. It is a read-only C++ reference — it helps you understand the problem, syntax, concepts and errors, but it will not write your solution or judge your code; the program is yours to write.'}
             </p>
             {chat.length === 0 && !chatBusy && (
               <p className="muted" style={{ fontSize: 'var(--text-sm)', margin: 0 }}>
@@ -1066,7 +1169,14 @@ export default function Workbench() {
                   </div>
                 )}
                 <div className="chat-bubble">
-                  <MessageBody content={m.content} />
+                  <MessageBody
+                    content={m.content}
+                    onInsert={
+                      m.id > 0 && editable
+                        ? (block) => void insertIntoEditor(m.id, block)
+                        : undefined
+                    }
+                  />
                 </div>
               </div>
             ))}
@@ -1084,25 +1194,54 @@ export default function Workbench() {
               </div>
             )}
           </div>
-          {tokenUsage && (
-            <div className="token-usage" role="status" aria-label="Token usage for the latest reply">
-              <span>
-                ↑ {tokenUsage.inputTokens.toLocaleString()} in
-                {tokenUsage.estimated ? ' (est.)' : ''} / {tokenUsage.inputBudget.toLocaleString()} budget
-              </span>
-              {tokenUsage.outputTokens != null && (
-                <span> · ↓ {tokenUsage.outputTokens.toLocaleString()} out</span>
+          {(tokenUsage || view.aiBudget) && (
+            <div className="token-usage" role="status" aria-label="Token usage">
+              {tokenUsage && (
+                <span>
+                  This reply: ↑ {tokenUsage.inputTokens.toLocaleString()} in
+                  {tokenUsage.estimated ? ' (est.)' : ''} /{' '}
+                  {tokenUsage.inputBudget.toLocaleString()} budget
+                  {tokenUsage.outputTokens != null && (
+                    <span> · ↓ {tokenUsage.outputTokens.toLocaleString()} out</span>
+                  )}
+                  {tokenUsage.summarised && <span> · older context summarised</span>}
+                </span>
               )}
-              {tokenUsage.summarised && <span> · older context summarised</span>}
+              {view.aiBudget && (
+                <span>
+                  Session: {view.aiBudget.usedTokens.toLocaleString()}/
+                  {view.aiBudget.totalTokens.toLocaleString()} tokens
+                  {view.aiBudget.estimatedTurns > 0 && <span> (some estimates)</span>} ·{' '}
+                  {view.aiBudget.requestsUsed}/{view.aiBudget.requestsMax} requests · cap{' '}
+                  {view.aiBudget.perResponseLimit}/reply
+                  {view.aiBudget.reasoningLevel !== 'off' && !view.aiBudget.reasoningApplied && (
+                    <span> · reasoning not applied by this endpoint</span>
+                  )}
+                </span>
+              )}
+            </div>
+          )}
+          {view.aiBudget?.exhausted && (
+            <div className="banner banner-warn" role="status" style={{ margin: '0 var(--space-3) 8px' }}>
+              <div className="banner-body" style={{ fontSize: 'var(--text-xs)' }}>
+                <strong>AI budget exhausted</strong> (the{' '}
+                {view.aiBudget.exhausted === 'tokens' ? 'token budget' : 'request limit'} was
+                reached). Your conversation is preserved — keep solving with the editor and the
+                visible tests.
+              </div>
             </div>
           )}
           <div className="chat-input-row">
             <textarea
               className="input chat-input"
               rows={2}
-              placeholder="Ask about your code, a bug, syntax, or how to debug it…"
+              placeholder={
+                view.aiBudget?.exhausted
+                  ? 'AI budget exhausted — the assistant is blocked for this assessment.'
+                  : 'Ask about your code, a bug, syntax, or how to debug it…'
+              }
               value={chatInput}
-              disabled={chatBusy || !editable}
+              disabled={chatBusy || !editable || !!view.aiBudget?.exhausted}
               onChange={(e) => setChatInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -1116,7 +1255,7 @@ export default function Workbench() {
               type="button"
               className="btn btn-sm btn-primary chat-send"
               onClick={() => void sendChat()}
-              disabled={chatBusy || !editable || !chatInput.trim()}
+              disabled={chatBusy || !editable || !chatInput.trim() || !!view.aiBudget?.exhausted}
               aria-label="Send message"
             >
               <Send size={14} aria-hidden="true" />
@@ -1155,8 +1294,8 @@ export default function Workbench() {
       />
       <ConfirmDialog
         open={confirm === 'reset'}
-        title="Reset to starter code?"
-        body="Your current edits will be replaced by the original buggy starter code. The change is recorded in your work history."
+        title="Reset the editor?"
+        body="Your current edits will be discarded and the editor restored to the question's original starting state (empty for new problems). The change is recorded in your work history."
         confirmLabel="Reset"
         danger
         onConfirm={doReset}

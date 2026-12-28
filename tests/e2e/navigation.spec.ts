@@ -54,17 +54,17 @@ test('Performance Analysis renders summary stats and the trend card', async ({ p
 test('landing page links into the app', async ({ page }) => {
   await page.goto('/');
   await expect(
-    page.getByRole('heading', { level: 1, name: /The bug is/ }),
+    page.getByRole('heading', { level: 1, name: /The solution is/ }),
   ).toBeVisible();
   await page.getByRole('link', { name: 'Open app', exact: true }).click();
   await expect(page).toHaveURL(/\/app$/);
   await expect(page.getByRole('heading', { name: 'Assessments' })).toBeVisible();
 
   // the navbar brand always returns to the landing page, from any app route
-  await page.getByRole('link', { name: 'Debugging Assessment Platform — home' }).click();
+  await page.getByRole('link', { name: 'AI-Assisted Coding Assessment Platform — home' }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(
-    page.getByRole('heading', { level: 1, name: /The bug is/ }),
+    page.getByRole('heading', { level: 1, name: /The solution is/ }),
   ).toBeVisible();
 });
 

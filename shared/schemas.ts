@@ -18,8 +18,11 @@ export const generatedTestCaseSchema = z.object({
 });
 
 /**
- * Strict schema for the 17-field question JSON produced by the LLM.
- * Field names mirror the spec; snake_case is what we ask the model for.
+ * Strict schema for the question JSON produced by the LLM — a CLEAN programming
+ * challenge: statement, tests and the reference solution. There is no starter
+ * code and no planted bug: the candidate writes the solution from scratch with
+ * the AI assistant's help. Field names mirror the spec; snake_case is what we
+ * ask the model for.
  */
 export const generatedQuestionSchema = z.object({
   title: z.string().min(3),
@@ -28,14 +31,10 @@ export const generatedQuestionSchema = z.object({
   output_format: z.string().min(3),
   constraints: z.string().min(3),
   expected_behaviour: z.string().min(10),
-  buggy_starter_code: z.string().min(20),
   intended_approach: z.string().min(10),
   reference_solution: z.string().min(20),
   visible_test_cases: z.array(generatedTestCaseSchema).min(1),
   hidden_test_cases: z.array(generatedTestCaseSchema).min(1),
-  bug_explanations: z
-    .array(z.object({ description: z.string().min(5), fix: z.string().min(5) }))
-    .min(1),
   difficulty: z.enum(['Easy', 'Medium', 'Hard']),
   topic: z.string().min(2),
   expected_time_complexity: z.string().min(2),
@@ -53,7 +52,6 @@ export const blueprintSchema = z.object({
   topic: z.string().min(2),
   problem_idea: z.string().min(20),
   intended_approach: z.string().min(10),
-  bug_nature: z.string().min(10),
   difficulty: z.enum(['Easy', 'Medium', 'Hard']),
 });
 
@@ -69,6 +67,15 @@ export const assessmentConfigSchema = z.object({
   maxAttempts: z.number().int().min(1).max(5).default(DEFAULT_CONFIG.maxAttempts),
   hintsEnabled: z.boolean().default(DEFAULT_CONFIG.hintsEnabled),
   aiAssistanceEnabled: z.boolean().default(DEFAULT_CONFIG.aiAssistanceEnabled),
+  aiAssistanceMode: z
+    .enum(['reference', 'collaborative'])
+    .default(DEFAULT_CONFIG.aiAssistanceMode),
+  aiTokenBudget: z.number().int().min(1_000).max(500_000).default(DEFAULT_CONFIG.aiTokenBudget),
+  aiMaxOutputTokens: z.number().int().min(128).max(8_192).default(DEFAULT_CONFIG.aiMaxOutputTokens),
+  aiMaxRequests: z.number().int().min(1).max(200).default(DEFAULT_CONFIG.aiMaxRequests),
+  aiReasoningLevel: z
+    .enum(['off', 'low', 'medium', 'high'])
+    .default(DEFAULT_CONFIG.aiReasoningLevel),
   revealHiddenAfter: z.boolean().default(DEFAULT_CONFIG.revealHiddenAfter),
 });
 

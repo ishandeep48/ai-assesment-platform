@@ -235,8 +235,20 @@ export default function Performance() {
               <span className="stat-label">Hints requested</span>
             </div>
             <div className="stat-chip">
+              <span className="stat-value">{data.assistantTurns}</span>
+              <span className="stat-label">Assistant turns</span>
+            </div>
+            <div className="stat-chip">
               <span className="stat-value">{data.assistantBlocked}</span>
               <span className="stat-label">Blocked assistant turns</span>
+            </div>
+            <div className="stat-chip">
+              <span className="stat-value">
+                {data.aiTokensUsed >= 1000
+                  ? `${(data.aiTokensUsed / 1000).toFixed(1)}k`
+                  : data.aiTokensUsed}
+              </span>
+              <span className="stat-label">AI tokens used</span>
             </div>
           </div>
         </>

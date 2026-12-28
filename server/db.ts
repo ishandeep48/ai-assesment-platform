@@ -131,6 +131,21 @@ const SCHEMA_V3 = `
 ALTER TABLE assessments ADD COLUMN generation_progress_json TEXT NOT NULL DEFAULT '{}';
 `;
 
+// V4: AI-assessment budget + per-message assistant usage logging (additive —
+// old rows get the defaults, so pre-V4 databases remain readable as-is).
+const SCHEMA_V4 = `
+ALTER TABLE assessments ADD COLUMN ai_tokens_used INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assessments ADD COLUMN ai_requests_used INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assessments ADD COLUMN ai_budget_exhausted TEXT;
+ALTER TABLE assistant_messages ADD COLUMN input_tokens INTEGER;
+ALTER TABLE assistant_messages ADD COLUMN output_tokens INTEGER;
+ALTER TABLE assistant_messages ADD COLUMN tokens_estimated INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assistant_messages ADD COLUMN model TEXT NOT NULL DEFAULT '';
+ALTER TABLE assistant_messages ADD COLUMN duration_ms INTEGER;
+ALTER TABLE assistant_messages ADD COLUMN code_generated INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE assistant_messages ADD COLUMN copied_to_editor INTEGER NOT NULL DEFAULT 0;
+`;
+
 /**
  * Forward-only migration. Backs the DB file up before applying so a failed
  * migration can always be restored from data/app.db.bak-<ts>.
@@ -177,6 +192,15 @@ export function initDb(): void {
     }
     db.exec(SCHEMA_V3);
     db.prepare('UPDATE schema_version SET version = 3').run();
+  }
+
+  if (version < 4) {
+    if (existed && fs.statSync(DB_PATH).size > 0) {
+      const bak = `${DB_PATH}.bak-${Date.now()}`;
+      fs.copyFileSync(DB_PATH, bak);
+    }
+    db.exec(SCHEMA_V4);
+    db.prepare('UPDATE schema_version SET version = 4').run();
   }
 
   // Boot-time sweep: remove stale run directories from interrupted sessions.

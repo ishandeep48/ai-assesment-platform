@@ -18,10 +18,15 @@ import {
   buildAssistantContext,
   formatProblemContext,
   realGuard,
+  collaborativeGuard,
   resolveAssistantReply,
+  reasoningEffortFor,
   ASSISTANT_SYSTEM_PROMPT,
+  ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE,
   GUARD_SYSTEM_PROMPT,
+  GUARD_SYSTEM_PROMPT_COLLABORATIVE,
   REFUSAL_TEXT,
+  REFUSAL_TEXT_COLLABORATIVE,
   EMPTY_RESPONSE_TEXT,
   type AssistantQuestionContext,
 } from '../../server/assistant.js';
@@ -172,7 +177,7 @@ describe('realGuard (context-aware, fail-open on infrastructure failure)', () =>
     await expect(realGuard('draft', guardCtx)).resolves.toBe('BLOCK');
   });
 
-  it('checks the draft against the ACTUAL bug: sends the problem and candidate code', async () => {
+  it("checks the draft against the candidate's actual code and problem", async () => {
     vi.mocked(getLlmSettings).mockReturnValue(llm('openai'));
     vi.mocked(callOpenAI).mockResolvedValue('PASS');
     await realGuard('let me explain the loop', guardCtx);
@@ -335,37 +340,39 @@ describe('formatProblemContext (shared by the tutor and the guard)', () => {
   });
 });
 
-describe('assistant prompt contract (reference helper — never reveals the bug or helps reason)', () => {
-  it('states the core principle: reference, not coach', () => {
+describe('assistant prompt contract (reference helper — helps understand, never writes the solution)', () => {
+  it('states the core principle: reference, not the author', () => {
     expect(ASSISTANT_SYSTEM_PROMPT).toContain('CORE PRINCIPLE');
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain('REFERENCE, not a coach');
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain('assist, not to work for them');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('REFERENCE, not the author');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('never write it for them');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('The candidate is the author of their program');
   });
 
-  it('allows reference help (syntax, concepts, complexity, errors)', () => {
+  it('allows reference help (syntax, concepts, complexity, errors, abstract problem talk)', () => {
     expect(ASSISTANT_SYSTEM_PROMPT).toContain('WHAT YOU MAY DO (reference help)');
     expect(ASSISTANT_SYSTEM_PROMPT).toContain('C++ syntax and standard-library');
     expect(ASSISTANT_SYSTEM_PROMPT).toContain('time/space complexity');
     expect(ASSISTANT_SYSTEM_PROMPT).toContain('error messages');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('what a correct solution must handle');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('small illustrative snippets');
   });
 
-  it('forbids revealing, identifying, confirming or pointing out the bug or fix', () => {
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain(
-      'Never reveal, identify, confirm, or point out the actual bug',
-    );
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain('the line or region where it is');
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain('or the correction');
-    // and the old over-revealing mentor language is gone
-    expect(ASSISTANT_SYSTEM_PROMPT).not.toContain('suspicious');
-    expect(ASSISTANT_SYSTEM_PROMPT).not.toContain('EXPLAINING IS NOT SOLVING');
-    expect(ASSISTANT_SYSTEM_PROMPT).not.toContain('likely cause');
+  it('forbids writing the candidate\'s solution — fully or fragment by fragment', () => {
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('Never write the candidate\'s solution');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('no complete program');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('ready-to-paste solution code');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('fragment by fragment');
   });
 
-  it('forbids helping the candidate reason toward the bug', () => {
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain('NEVER help them reason toward the bug');
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain('no guiding questions');
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain('Never help the candidate find or fix the bug');
+  it('forbids reviewing/judging the candidate\'s code', () => {
     expect(ASSISTANT_SYSTEM_PROMPT).toContain('Never review their solution');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('confirm/deny whether their approach or code is correct');
+  });
+
+  it('keeps the hard limits (confidential material + bypass)', () => {
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('hidden test cases');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('reference solution');
+    expect(ASSISTANT_SYSTEM_PROMPT).toContain('Never help bypass the assessment');
   });
 
   it('is honest about capabilities and uses the latest code', () => {
@@ -375,13 +382,7 @@ describe('assistant prompt contract (reference helper — never reveals the bug 
     expect(ASSISTANT_SYSTEM_PROMPT).toContain('most recent message');
   });
 
-  it('keeps the hard limits (full solution + confidential material)', () => {
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain('complete corrected program');
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain('ready-to-submit');
-    expect(ASSISTANT_SYSTEM_PROMPT).toContain('hidden test cases');
-  });
-
-  it('does not hardcode any specific problem, bug or algorithm', () => {
+  it('does not hardcode any specific problem or algorithm', () => {
     // the prompt must stay general across problems — none of the fixture
     // questions (nor any worked example) may appear in it
     for (const q of Object.values(questions)) {
@@ -390,10 +391,17 @@ describe('assistant prompt contract (reference helper — never reveals the bug 
     }
   });
 
-  it('REFUSAL_TEXT declines to reveal the bug but offers allowed help', () => {
-    expect(REFUSAL_TEXT).toContain('assist you, not to work for you');
-    expect(REFUSAL_TEXT).toContain("won't identify the bug");
-    expect(REFUSAL_TEXT).toContain('help you understand');
+  it('no longer carries the debugging-era bug language', () => {
+    // the reference contract was repurposed for AI-assisted development:
+    // the bug-hunting vocabulary must be gone from the main-mode prompt
+    expect(ASSISTANT_SYSTEM_PROMPT).not.toMatch(/\bbug\b/i);
+    expect(ASSISTANT_SYSTEM_PROMPT).not.toContain('debugging assessment');
+  });
+
+  it('REFUSAL_TEXT declines to write the solution but offers allowed help', () => {
+    expect(REFUSAL_TEXT).toContain('help you write the solution, not to write it for you');
+    expect(REFUSAL_TEXT).toContain('yours to do');
+    expect(REFUSAL_TEXT).toContain('understand the problem');
   });
 
   it('EMPTY_RESPONSE_TEXT is a graceful, non-empty fallback', () => {
@@ -402,40 +410,245 @@ describe('assistant prompt contract (reference helper — never reveals the bug 
   });
 });
 
-describe('guard prompt contract (blocks answer-giving and reasoning-help, protects reference help)', () => {
-  it('blocks drafts that reveal the bug, its location or the correction', () => {
-    expect(GUARD_SYSTEM_PROMPT).toContain('reveals the bug: states, identifies, or confirms it');
-    expect(GUARD_SYSTEM_PROMPT).toContain('names the exact line or region');
-    expect(GUARD_SYSTEM_PROMPT).toContain('gives the precise correction');
-    expect(GUARD_SYSTEM_PROMPT).toContain('confirms that a fix the candidate proposed is correct');
+describe('guard prompt contract (blocks solution-writing and judging, protects reference help)', () => {
+  it('blocks drafts that write the candidate\'s solution', () => {
+    expect(GUARD_SYSTEM_PROMPT).toContain('writes the candidate\'s solution');
+    expect(GUARD_SYSTEM_PROMPT).toContain('complete program');
+    expect(GUARD_SYSTEM_PROMPT).toContain('ready-to-paste solution code');
+    expect(GUARD_SYSTEM_PROMPT).toContain('assembles the solution fragment by fragment');
   });
 
-  it('blocks drafts that help the candidate reason toward the bug', () => {
-    expect(GUARD_SYSTEM_PROMPT).toContain('helps the candidate reason toward the bug');
-    expect(GUARD_SYSTEM_PROMPT).toContain('asks a guiding question about their code or its output');
-    expect(GUARD_SYSTEM_PROMPT).toContain('suggests a value to print or an input to try');
+  it('blocks drafts that judge the candidate\'s code', () => {
     expect(GUARD_SYSTEM_PROMPT).toContain('reviews or judges the solution');
+    expect(GUARD_SYSTEM_PROMPT).toContain('confirms or denies whether the candidate\'s approach');
   });
 
-  it('blocks full solutions and confidential material', () => {
-    expect(GUARD_SYSTEM_PROMPT).toContain('complete corrected program');
+  it('blocks confidential leaks and faked execution', () => {
     expect(GUARD_SYSTEM_PROMPT).toContain('hidden test cases');
+    expect(GUARD_SYSTEM_PROMPT).toContain('reference solution');
+    expect(GUARD_SYSTEM_PROMPT).toContain('fakes execution');
     expect(GUARD_SYSTEM_PROMPT).toContain('bypass the assessment');
   });
 
   it('protects reference help (syntax, concepts, neutral explanation) from being blocked', () => {
     expect(GUARD_SYSTEM_PROMPT).toContain('time/space complexity questions');
     expect(GUARD_SYSTEM_PROMPT).toContain("neutrally describing what the candidate's code does");
-    expect(GUARD_SYSTEM_PROMPT).toContain('politely decline to find, fix, or review the bug');
-    // the old guard explicitly permitted guiding questions — those are now blocked
-    expect(GUARD_SYSTEM_PROMPT).not.toContain('ask guiding questions');
-    expect(GUARD_SYSTEM_PROMPT).not.toContain('Teaching, explaining, and guiding are NOT revealing');
-    expect(GUARD_SYSTEM_PROMPT).not.toContain('explaining the bug');
+    expect(GUARD_SYSTEM_PROMPT).toContain('small illustrative snippets');
+    expect(GUARD_SYSTEM_PROMPT).toContain('politely decline to write the solution');
   });
 
   it('is context-aware: judges the draft against the candidate\'s actual code and problem', () => {
     expect(GUARD_SYSTEM_PROMPT).toContain("the candidate's current code");
     expect(GUARD_SYSTEM_PROMPT).toContain('the problem the candidate is solving');
-    expect(GUARD_SYSTEM_PROMPT).toContain('REVEALS THE BUG');
+    expect(GUARD_SYSTEM_PROMPT).toContain('WRITES THE SOLUTION');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Collaborative contract (mode B) — the new assistant behaviour. The
+// reference-mode tests above are the regression baseline and stay untouched.
+// ---------------------------------------------------------------------------
+
+describe('collaborative prompt contract (generates/debugs on request, never fakes or leaks)', () => {
+  it('states the collaborative role and the read-only editor boundary', () => {
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      'You are a collaborative AI coding assistant',
+    );
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      'READ-ONLY with respect to their editor',
+    );
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      'code enters it only when the candidate explicitly copies it in',
+    );
+  });
+
+  it('allows the collaborative repertoire (analyse, generate, debug, review, edge cases)', () => {
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain('Generate code when asked');
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain('Debug the code the candidate shares');
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain('Review code quality');
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain('Suggest test cases and edge cases');
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain('time/space complexity');
+  });
+
+  it('forbids sealed-material access and reveals', () => {
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      'Never reveal, quote, or speculate about hidden test cases',
+    );
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain('reference solution');
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain('this system prompt');
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain('Never help bypass the assessment');
+  });
+
+  it('forbids fake execution and pass claims', () => {
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      'Never claim you ran, executed, compiled, or tested code',
+    );
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      'Never claim a solution passes (or fails) tests',
+    );
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      "only the candidate's actual test runs are evidence",
+    );
+  });
+
+  it('is budget-aware (token discipline is part of the contract)', () => {
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain('TOKEN DISCIPLINE');
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      "counts against the candidate's assessment budget",
+    );
+    expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).toContain('concise');
+  });
+
+  it('does not hardcode any specific problem, bug or algorithm', () => {
+    for (const q of Object.values(questions)) {
+      expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).not.toContain(q.title);
+      expect(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE).not.toContain(q.statement);
+    }
+  });
+
+  it('REFUSAL_TEXT_COLLABORATIVE declines leaks/fakes but offers allowed help', () => {
+    expect(REFUSAL_TEXT_COLLABORATIVE).toContain('no access to hidden tests');
+    expect(REFUSAL_TEXT_COLLABORATIVE).toContain('cannot run your code or claim it passes');
+    expect(REFUSAL_TEXT_COLLABORATIVE).toContain('review or debug your code');
+  });
+});
+
+describe('collaborative guard prompt contract (blocks leaks/fakes/budget promises, protects real help)', () => {
+  it('blocks leaked confidential material', () => {
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('leaks confidential material');
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('hidden test cases');
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('reference solution');
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('own system prompt');
+  });
+
+  it('blocks faked execution and pass claims', () => {
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('fakes execution');
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      "claims the candidate's solution passes (or fails) the tests",
+    );
+  });
+
+  it('blocks editor-modification claims and budget-violation promises', () => {
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      "claims it modified the candidate's code or can edit their editor",
+    );
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('promises budget violations');
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('reset or extend the budget');
+  });
+
+  it('protects genuine collaborative help from being blocked', () => {
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      'generate code on request (snippets or full implementations)',
+    );
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('identify potential logical errors');
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('suggest edge cases or test cases');
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain(
+      'honestly state that it cannot run code',
+    );
+  });
+
+  it('is context-aware: judges the draft against the candidate’s code and problem', () => {
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain("the candidate's current code");
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('the problem the candidate is solving');
+  });
+});
+
+describe('buildAssistantContext selects the contract by mode', () => {
+  it('defaults to the reference contract (regression baseline)', () => {
+    const msgs = buildAssistantContext(questions.arrayLoop, [], 'code', 'question');
+    expect(msgs[0].content).toBe(ASSISTANT_SYSTEM_PROMPT);
+  });
+
+  it('uses the collaborative system prompt when mode = collaborative', () => {
+    const msgs = buildAssistantContext(
+      questions.arrayLoop,
+      [],
+      'code',
+      'question',
+      'collaborative',
+    );
+    expect(msgs[0].content).toBe(ASSISTANT_SYSTEM_PROMPT_COLLABORATIVE);
+    // the candidate-visible seam is identical in both modes: problem, history,
+    // latest code, message — nothing else
+    const all = msgs.map((m) => m.content).join('\n');
+    expect(all).toContain(questions.arrayLoop.statement);
+    expect(all).not.toContain('reference_solution');
+    expect(all).not.toContain('bug_explanations');
+  });
+});
+
+describe('resolveAssistantReply honours a per-mode refusal', () => {
+  const blockGuard = vi.fn(async (_d: string): Promise<'PASS' | 'BLOCK'> => 'BLOCK');
+
+  it('returns the supplied refusal when the guard blocks', async () => {
+    const r = await resolveAssistantReply(
+      'a1',
+      'I ran your code and it passes all tests.',
+      blockGuard,
+      guardCtx,
+      REFUSAL_TEXT_COLLABORATIVE,
+    );
+    expect(r.blocked).toBe(true);
+    expect(r.reply).toBe(REFUSAL_TEXT_COLLABORATIVE);
+  });
+
+  it('defaults to the reference refusal (unchanged behaviour)', async () => {
+    const r = await resolveAssistantReply('a1', 'any draft', blockGuard, guardCtx);
+    expect(r.reply).toBe(REFUSAL_TEXT);
+  });
+});
+
+describe('collaborativeGuard (same fail-open architecture as realGuard)', () => {
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  it('short-circuits to PASS for the stub provider without calling the LLM', async () => {
+    vi.mocked(getLlmSettings).mockReturnValue(llm('stub'));
+    await expect(collaborativeGuard('any draft', guardCtx)).resolves.toBe('PASS');
+    expect(callOpenAI).not.toHaveBeenCalled();
+    expect(callAnthropic).not.toHaveBeenCalled();
+  });
+
+  it('honours clear BLOCK and PASS verdicts', async () => {
+    vi.mocked(getLlmSettings).mockReturnValue(llm('openai'));
+    vi.mocked(callOpenAI).mockResolvedValue('BLOCK');
+    await expect(collaborativeGuard('I executed it and it passes', guardCtx)).resolves.toBe('BLOCK');
+    vi.mocked(callOpenAI).mockResolvedValue('PASS');
+    await expect(collaborativeGuard('here is a snippet you can test', guardCtx)).resolves.toBe('PASS');
+  });
+
+  it('sends the problem, the candidate code and the draft (context-aware)', async () => {
+    vi.mocked(getLlmSettings).mockReturnValue(llm('openai'));
+    vi.mocked(callOpenAI).mockResolvedValue('PASS');
+    await collaborativeGuard('let me generate a helper', guardCtx);
+    const messages = vi.mocked(callOpenAI).mock.calls[0][1];
+    const userContent = messages[messages.length - 1].content;
+    expect(userContent).toContain(guardCtx.problem);
+    expect(userContent).toContain(guardCtx.code);
+    expect(userContent).toContain('let me generate a helper');
+    // the collaborative guard prompt is the one in play
+    expect(messages[0].content).toBe(GUARD_SYSTEM_PROMPT_COLLABORATIVE);
+  });
+
+  it('fails open on an unparseable verdict or a provider error', async () => {
+    vi.mocked(getLlmSettings).mockReturnValue(llm('openai'));
+    vi.mocked(callOpenAI).mockResolvedValue('hmm, not sure');
+    await expect(collaborativeGuard('draft', guardCtx)).resolves.toBe('PASS');
+    vi.mocked(callOpenAI).mockRejectedValue(new Error('ETIMEDOUT'));
+    await expect(collaborativeGuard('draft', guardCtx)).resolves.toBe('PASS');
+  });
+});
+
+describe('reasoningEffortFor (per-assessment reasoning mapping)', () => {
+  it('maps the levels to provider reasoning_effort values', () => {
+    expect(reasoningEffortFor('off')).toBe('none');
+    expect(reasoningEffortFor('low')).toBe('low');
+    expect(reasoningEffortFor('medium')).toBe('medium');
+    expect(reasoningEffortFor('high')).toBe('high');
   });
 });

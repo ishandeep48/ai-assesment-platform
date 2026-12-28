@@ -1,9 +1,10 @@
 import { test, expect } from '@playwright/test';
+import { EASY_SOLUTION } from './fixture-solution';
 
 /**
  * Full UI lifecycle against the stub LLM provider and the real sandbox:
- * create → generate → validate → start → run (fail) → fix → run (pass)
- * → submit → hidden evaluation → results → report download.
+ * create → generate → validate → start (empty editor) → write solution →
+ * run (pass) → submit → hidden evaluation → results → report download.
  */
 test('full assessment lifecycle via the UI', async ({ page }) => {
   await page.goto('/app');
@@ -21,24 +22,21 @@ test('full assessment lifecycle via the UI', async ({ page }) => {
   await expect(page.getByText('Counting the Positive Numbers')).toBeVisible();
   await page.getByRole('button', { name: 'Start assessment' }).click();
 
-  // --- workbench ---
+  // --- workbench: the editor starts EMPTY (clean problem, no starter code) ---
   await expect(page.getByText('main.cpp')).toBeVisible();
   await expect(page.locator('.timer')).toBeVisible();
   await expect(page.getByText(/6 hidden/)).toBeVisible();
-
-  // --- run the buggy starter: must fail at least one visible test ---
-  await page.getByRole('button', { name: 'Run visible tests' }).click();
-  await expect(page.getByText(/visible tests passed/)).toBeVisible({ timeout: 60_000 });
-  await expect(page.locator('.test-chip.fail').first()).toBeVisible();
-
-  // --- fix the bug through the editor model (exposed for e2e) ---
-  await page.evaluate(() => {
-    const ed = (window as unknown as { __dapEditor: { getValue(): string; setValue(v: string): void } })
-      .__dapEditor;
-    const fixed = ed.getValue().replace('if (x >= 0)', 'if (x > 0)');
-    if (fixed === ed.getValue()) throw new Error('fix not applicable');
-    ed.setValue(fixed);
+  const initialEditor = await page.evaluate(() => {
+    const w = window as unknown as { __dapEditor?: { getValue(): string } };
+    return w.__dapEditor?.getValue() ?? '';
   });
+  expect(initialEditor.trim()).toBe('');
+
+  // --- write the solution (the candidate writes the code; the test stands in) ---
+  await page.evaluate((sol) => {
+    const ed = (window as unknown as { __dapEditor: { setValue(v: string): void } }).__dapEditor;
+    ed.setValue(sol);
+  }, EASY_SOLUTION);
 
   await page.getByRole('button', { name: 'Run visible tests' }).click();
   await expect(page.getByText(/2\/2 visible tests passed/)).toBeVisible({ timeout: 60_000 });
@@ -62,7 +60,7 @@ test('full assessment lifecycle via the UI', async ({ page }) => {
     page.getByRole('link', { name: 'Download Markdown report' }).click(),
   ]);
   expect(download.suggestedFilename()).toMatch(
-    /^debugging_assessment_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}\.md$/,
+    /^ai_assisted_coding_assessment_\d{4}-\d{2}-\d{2}_\d{2}-\d{2}\.md$/,
   );
 
   // --- history shows the completed assessment with its report link ---

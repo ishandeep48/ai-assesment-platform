@@ -73,9 +73,9 @@ function schemaIssue(e: unknown, text: string): string {
  * Three-stage question generation:
  *
  *   Stage 1 — IDEATION   one LLM call designs the question's CONCEPT (a small
- *                         blueprint: idea, approach, bug nature). No code/tests.
+ *                         blueprint: idea, intended approach). No code/tests.
  *   Stage 2 — GENERATION a second LLM call realizes that blueprint as the full
- *                         question JSON (code, visible + hidden tests, …).
+ *                         question JSON (reference solution, tests, …).
  *   Stage 3 — VALIDATION the caller's sandbox `validate` runs. On failure the
  *                         error is fed back and Stage 2 re-runs (blueprint kept),
  *                         up to MAX_ATTEMPTS iterations.
@@ -108,7 +108,6 @@ export async function generateQuestion(
       topic,
       problem_idea: 'offline stub fixture',
       intended_approach: 'stub',
-      bug_nature: 'stub',
       difficulty: config.difficulty,
     };
     report({ phase: 'generating', ideation: 'done', generating: 'running' });
@@ -266,9 +265,8 @@ export async function generateQuestion(
         content:
           `Your question was REJECTED by automated validation:\n${issue}\n\n` +
           'Fix the problem and return the COMPLETE corrected JSON object with no markdown ' +
-          'fences or commentary. The buggy starter must compile and produce wrong output on ' +
-          'at least one visible test (it must never crash or hang); the reference solution ' +
-          'must compile and run correctly on every test.',
+          'fences or commentary. The reference solution must compile and run correctly on ' +
+          'every test — its executed output is the oracle for the expected outputs.',
       });
     }
   }

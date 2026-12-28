@@ -15,6 +15,20 @@ export type AssessmentStatus = (typeof ASSESSMENT_STATUSES)[number];
 
 export type Difficulty = 'Easy' | 'Medium' | 'Hard';
 
+/**
+ * The candidate-facing assistant contract for one assessment:
+ * - 'reference'     — read-only C++ reference (answers syntax/concepts, never
+ *                     helps reason toward the bug or writes the fix).
+ * - 'collaborative' — constrained coding assistant (explains, debugs, reviews
+ *                     and generates code on request, inside the token budget).
+ * Both modes are structurally sealed off from hidden tests / reference
+ * solutions — the mode changes what the assistant SAYS, never what it can SEE.
+ */
+export type AssistantMode = 'reference' | 'collaborative';
+
+/** Per-assessment thinking/reasoning level (mapped to the provider parameter). */
+export type AiReasoningLevel = 'off' | 'low' | 'medium' | 'high';
+
 export type TestCategory =
   | 'normal'
   | 'boundary'
@@ -54,6 +68,16 @@ export interface AssessmentConfig {
   maxAttempts: number;
   hintsEnabled: boolean;
   aiAssistanceEnabled: boolean;
+  /** Which assistant contract this assessment uses (see AssistantMode). */
+  aiAssistanceMode: AssistantMode;
+  /** Total AI token budget (input + output) for the whole assessment. */
+  aiTokenBudget: number;
+  /** Output-token ceiling sent as max_tokens for every assistant reply. */
+  aiMaxOutputTokens: number;
+  /** Hard stop on the number of assistant requests. */
+  aiMaxRequests: number;
+  /** Thinking/reasoning level requested for assistant replies. */
+  aiReasoningLevel: AiReasoningLevel;
   /** Include hidden inputs/outputs in the report appendix (educational reveal). */
   revealHiddenAfter: boolean;
 }
@@ -68,6 +92,13 @@ export const DEFAULT_CONFIG: AssessmentConfig = {
   maxAttempts: 1,
   hintsEnabled: false,
   aiAssistanceEnabled: false,
+  // The read-only reference is the main contract (the AI helps; the candidate
+  // writes the code); the code-generating collaborative mode is experimental.
+  aiAssistanceMode: 'reference',
+  aiTokenBudget: 50_000,
+  aiMaxOutputTokens: 1_024,
+  aiMaxRequests: 30,
+  aiReasoningLevel: 'off',
   revealHiddenAfter: false,
 };
 
@@ -103,7 +134,7 @@ export interface GeneratedTestCase {
   category: TestCategory;
 }
 
-/** The strict 17-field JSON shape the LLM must return. */
+/** The strict JSON shape the LLM must return for a clean programming challenge. */
 export interface GeneratedQuestion {
   title: string;
   problemStatement: string;
@@ -111,12 +142,10 @@ export interface GeneratedQuestion {
   outputFormat: string;
   constraints: string;
   expectedBehaviour: string;
-  buggyStarterCode: string;
   intendedApproach: string;
   referenceSolution: string;
   visibleTestCases: GeneratedTestCase[];
   hiddenTestCases: GeneratedTestCase[];
-  bugExplanations: { description: string; fix: string }[];
   difficulty: Difficulty;
   topic: string;
   expectedTimeComplexity: string;
@@ -229,6 +258,10 @@ export interface AnalyticsView {
   componentAverages: AnalyticsComponentAvg[];
   hintsUsed: number;
   assistantBlocked: number;
+  /** Assistant replies recorded across all assessments. */
+  assistantTurns: number;
+  /** Sum of recorded assistant token usage (input + output; estimates included). */
+  aiTokensUsed: number;
   missedCategories: AnalyticsMissedCategory[];
 }
 
@@ -253,6 +286,11 @@ export type EventType =
   | 'hidden_evaluation_completed'
   | 'hint_requested'
   | 'assistant_turn'
+  | 'assistant_request_failed'
+  | 'ai_budget_initialized'
+  | 'ai_budget_exhausted'
+  | 'ai_request_blocked'
+  | 'code_inserted_from_assistant'
   | 'report_generated'
   | 'error';
 
@@ -301,6 +339,38 @@ export interface AssistantTokenUsage {
   truncated: boolean;
 }
 
+/**
+ * Client-safe view of one assessment's AI budget + collaboration counters.
+ * Token figures mix provider-actual and estimated values; `estimatedTurns`
+ * says how many recorded turns are estimates (never presented as exact).
+ */
+export interface AiBudgetView {
+  mode: AssistantMode;
+  totalTokens: number;
+  usedTokens: number;
+  remainingTokens: number;
+  requestsUsed: number;
+  requestsMax: number;
+  perResponseLimit: number;
+  reasoningLevel: AiReasoningLevel;
+  /**
+   * False when the configured endpoint/client does not apply a reasoning
+   * parameter (stub, or Anthropic-compatible via this client) — the UI warns
+   * instead of silently claiming thinking is active.
+   */
+  reasoningApplied: boolean;
+  /** Recorded assistant turns whose token figures are estimates. */
+  estimatedTurns: number;
+  /** Assistant replies blocked by the answer-protection guard. */
+  blockedTurns: number;
+  /** Assistant replies that contained at least one code block. */
+  codeGeneratedTurns: number;
+  /** Copy-to-editor insertions attributed to assistant messages. */
+  codeInserts: number;
+  /** Set once the budget or request limit is hit; blocks further requests. */
+  exhausted: null | 'tokens' | 'requests';
+}
+
 /** Client-safe projection of an assessment (never contains hidden test data). */
 export interface AssessmentView {
   id: string;
@@ -343,6 +413,8 @@ export interface AssessmentView {
     results: VisibleTestResult[];
   }[];
   hints: { enabled: boolean; revealed: HintRecord[]; max: number };
+  /** AI budget + collaboration counters; null when AI assistance is off. */
+  aiBudget: AiBudgetView | null;
   hiddenSummary: {
     passed: number;
     total: number;

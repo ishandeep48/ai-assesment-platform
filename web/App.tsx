@@ -150,7 +150,7 @@ const NAV: { to: string; end?: boolean; label: string; icon: typeof Bug }[] = [
   // Unimplemented panels — commented out on request. Uncomment these (and the
   // matching icon imports above) to bring them back once they have pages.
   // { label: 'Practice', icon: Sparkles, soon: true },
-  { to: '/app/new', label: 'Debugging Assessments', icon: Bug },
+  { to: '/app/new', label: 'New Assessment', icon: Bug },
   // { label: 'Coding Assessments', icon: Code2, soon: true },
   { to: '/app/history', label: 'Question History', icon: History },
   { to: '/app/analytics', label: 'Performance', icon: BarChart3 },
@@ -161,12 +161,12 @@ function TopNav() {
   return (
     <header className="topnav">
       <div className="topnav-inner">
-        <Link to="/" className="brand" aria-label="Debugging Assessment Platform — home">
+        <Link to="/" className="brand" aria-label="AI-Assisted Coding Assessment Platform — home">
           <span className="brand-mark" aria-hidden="true">
             <Bug size={16} strokeWidth={2.2} />
           </span>
           <span className="brand-text">
-            Debugging<span className="brand-sub">Assessment</span>
+            AI-Assisted<span className="brand-sub">Assessment</span>
           </span>
         </Link>
 

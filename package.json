@@ -1,11 +1,11 @@
 {
-  "name": "debugging-assessment-platform",
-  "version": "0.3.0",
+  "name": "ai-assisted-coding-assessment-platform",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
   "author": "Ishandeep48",
   "type": "module",
-  "description": "Local-first C++17 debugging assessment platform with hidden-test evaluation and ChatGPT-ready Markdown reports",
+  "description": "Local-first AI-assisted C++17 coding assessment platform: guarded AI assistant (read-only reference, or experimental collaborative), token budgets, hidden-test evaluation and ChatGPT-ready Markdown reports",
   "engines": {
     "node": ">=22.13.0"
   },

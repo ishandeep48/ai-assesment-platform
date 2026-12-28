@@ -22,6 +22,7 @@ export default function Settings() {
   const [form, setForm] = useState<LlmForm | null>(null);
   const [hintPenalty, setHintPenalty] = useState(5);
   const [defaultAi, setDefaultAi] = useState(false);
+  const [defaultAiMode, setDefaultAiMode] = useState<'reference' | 'collaborative'>('collaborative');
   const [defaultReveal, setDefaultReveal] = useState(false);
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
@@ -57,6 +58,7 @@ export default function Settings() {
         });
         setHintPenalty(s.app.hintPenaltyEach);
         setDefaultAi(s.app.defaultAiAssistance);
+        setDefaultAiMode(s.app.defaultAiAssistanceMode);
         setDefaultReveal(s.app.defaultRevealHiddenAfter);
       })
       .catch(setError);
@@ -137,6 +139,7 @@ export default function Settings() {
         app: {
           hintPenaltyEach: hintPenalty,
           defaultAiAssistance: defaultAi,
+          defaultAiAssistanceMode: defaultAiMode,
           defaultRevealHiddenAfter: defaultReveal,
         },
       });
@@ -550,6 +553,25 @@ export default function Settings() {
                   setSaved(false);
                 }}
               />
+            </div>
+            <div className="field" style={{ marginTop: 12 }}>
+              <label htmlFor="defaultAiMode">Default AI assistance mode</label>
+              <select
+                id="defaultAiMode"
+                className="select"
+                value={defaultAiMode}
+                onChange={(e) => {
+                  setDefaultAiMode(e.target.value as 'reference' | 'collaborative');
+                  setSaved(false);
+                }}
+              >
+                <option value="reference">Read-only reference (main)</option>
+                <option value="collaborative">Collaborative (experimental)</option>
+              </select>
+              <span className="hint">
+                Pre-selected on the New assessment page when AI assistance is on — editable there
+                per assessment.
+              </span>
             </div>
             <div className="toggle-row">
               <div>

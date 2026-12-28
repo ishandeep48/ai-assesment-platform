@@ -117,18 +117,18 @@ function WorkbenchMock() {
   );
 }
 
-/** The assistant's real refusal + a real syntax answer — verbatim product copy. */
+/** The reference-mode refusal + a real syntax answer — verbatim product copy. */
 function AssistantMock() {
   return (
     <div className="lp-mock glass lp-chat" aria-hidden="true">
       <div className="lp-chat-row lp-chat-user">
-        <span className="lp-chat-bubble">why is my output wrong?</span>
+        <span className="lp-chat-bubble">just write the solution for me</span>
       </div>
       <div className="lp-chat-row">
         <span className="lp-chat-bubble lp-chat-ai">
-          I&apos;m here to assist you, not to work for you — I won&apos;t identify the bug or write
-          the fix; that part is yours to do. But I am glad to help you understand C++ syntax,
-          concepts, or what a piece of code does.
+          I&apos;m here to help you write the solution, not to write it for you — that part is
+          yours to do. But I am glad to help you understand the problem, C++ syntax, concepts,
+          algorithms, or what a piece of code does.
         </span>
       </div>
       <div className="lp-chat-row lp-chat-user">
@@ -145,14 +145,14 @@ function AssistantMock() {
   );
 }
 
-/** Report preview — six of the twelve real sections, plus a copy affordance. */
+/** Report preview — six of the fourteen real sections, plus a copy affordance. */
 function ReportMock() {
   const sections = [
-    'Work history with diffs',
+    'Code evolution with diffs',
     'Test runs and results',
     'Scoring breakdown',
-    'Reference solution + bug analysis',
-    'AI-assistant usage',
+    'Reference solution + explanation',
+    'AI conversation + token usage',
     'Evaluator prompt',
   ];
   return (
@@ -171,7 +171,7 @@ function ReportMock() {
             {s}
           </li>
         ))}
-        <li className="lp-report-more">+ 6 more sections</li>
+        <li className="lp-report-more">+ 8 more sections</li>
       </ul>
     </div>
   );
@@ -247,7 +247,7 @@ const LOOP_STEPS = [
   {
     icon: FileText,
     title: 'Report',
-    body: 'A 12-section Markdown report with diffs, scoring, and an evaluator prompt — download it or copy it in one click.',
+    body: 'A 14-section Markdown report with diffs, scoring, and an evaluator prompt — download it or copy it in one click.',
   },
 ] as const;
 
@@ -282,7 +282,7 @@ export default function Landing() {
       {/* ------------------------------- navbar ------------------------------- */}
       <header className="lp-nav">
         <div className="lp-nav-inner">
-          <a className="brand lp-nav-brand" href="#top" aria-label="Debugging Assessment Platform — top">
+          <a className="brand lp-nav-brand" href="#top" aria-label="AI-Assisted Coding Assessment Platform — top">
             <span className="brand-mark" aria-hidden="true">
               <Bug size={16} strokeWidth={2.2} />
             </span>
@@ -313,14 +313,16 @@ export default function Landing() {
           <div className="lp-glow lp-glow-b" aria-hidden="true" />
           <div className="lp-hero-inner">
             <h1 className="lp-h1" data-rise="1">
-              The bug is
+              The solution is
               <br />
-              yours to find.
+              yours to write.
             </h1>
             <p className="lp-lede" data-rise="2">
-              Debugging Assessment Platform generates timed C++17 debugging challenges on your own
-              machine — buggy starter code, sealed hidden tests, sandboxed execution — and grades
-              every run in a transparent Markdown report.
+              AI-Assisted Coding Assessment Platform generates timed C++17 challenges on your own
+              machine — sandboxed execution, sealed hidden tests — and puts a guarded AI assistant
+              at your side: it helps you understand and build, inside a token budget, but the
+              solution is always yours to write. Every run is graded in a transparent Markdown
+              report.
             </p>
             <div className="lp-hero-cta" data-rise="3">
               <Link to="/app" className="btn btn-primary lp-btn lp-btn-lg">
@@ -394,14 +396,15 @@ export default function Landing() {
             <div className="lp-split-copy">
               <h2 className="lp-h2 lp-reveal">
                 <Bot size={22} className="lp-h2-icon" aria-hidden="true" />
-                The assistant won&apos;t do your job.
+                The AI helps. You write.
               </h2>
               <p className="lp-section-body lp-reveal" data-d="1">
-                The in-assessment AI is a read-only C++ reference. It answers syntax and concept
-                questions and explains what your code does — but it never guides you toward the
-                bug, never confirms a fix, and never writes the solution. A context-aware guard
-                reviews every reply against your actual code before you see it, and it never has
-                access to hidden tests or the reference solution.
+                The main mode is a read-only reference: it helps you understand the problem, C++
+                syntax, concepts and errors — but it never writes your solution and never judges
+                your code. The experimental collaborative mode also generates, debugs and reviews
+                code on request, inside your token budget. Both are reviewed by a context-aware
+                guard before you see them, and neither can ever touch hidden tests, the reference
+                solution, or your editor — code enters it only when you explicitly insert it.
               </p>
             </div>
             <AssistantMock />
@@ -414,10 +417,11 @@ export default function Landing() {
             <div className="lp-split-copy">
               <h2 className="lp-h2 lp-reveal">Graded in the open.</h2>
               <p className="lp-section-body lp-reveal" data-d="1">
-                Every submission produces a 12-section Markdown report: work history with diffs,
-                test runs, the scoring breakdown, the reference solution with a bug analysis,
-                assistant usage, and an evaluator prompt you can paste into ChatGPT for a deeper
-                read. Download it, or copy it to your clipboard in one click.
+                Every submission produces a 14-section Markdown report: the full AI conversation
+                with token usage, code evolution with diffs, test runs, the scoring breakdown, the
+                reference solution with an explanation, collaboration analysis, and an evaluator
+                prompt you can paste into ChatGPT for a deeper read. Download it, or copy it to
+                your clipboard in one click.
               </p>
             </div>
             <ReportMock />
@@ -490,9 +494,9 @@ export default function Landing() {
           <span className="brand-mark" aria-hidden="true">
             <Bug size={14} strokeWidth={2.2} />
           </span>
-          Debugging Assessment Platform
+          AI-Assisted Coding Assessment Platform
         </span>
-        <span className="lp-footer-meta">MIT · v0.3.0 · local-first, no telemetry</span>
+        <span className="lp-footer-meta">MIT · v0.4.0 · local-first, no telemetry</span>
         <a
           className="lp-footer-link"
           href="https://github.com/ishandeep48/assisted-debugging-platform"

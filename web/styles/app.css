@@ -117,7 +117,12 @@ h3 {
   padding: 0;
   overflow: hidden;
   /* The workbench owns the viewport below the sticky navbar; it scrolls its
-     own panes, never the window. */
+     own panes, never the window.
+     flex:none is load-bearing: .app-shell is an AUTO-height flex container
+     (min-height, not height) and .main defaults to flex:1 (flex-basis 0),
+     which would size main by its CONTENT and silently override the explicit
+     height below — the whole page would then scroll instead of the panes. */
+  flex: none;
   height: calc(100dvh - var(--topnav-h));
 }
 .main.full-bleed > .page-enter {
@@ -754,6 +759,10 @@ h3 {
 .workbench {
   display: grid;
   grid-template-columns: var(--wb-left, 300px) minmax(0, 1fr);
+  /* One explicit row, capped at the container: rows must never grow to
+     content height (that would push the assistant's chat input — and the
+     results pane — below the viewport and force window scrolling). */
+  grid-template-rows: minmax(0, 1fr);
   height: 100%;
   min-height: 0;
   background: var(--ground);
@@ -822,6 +831,9 @@ h3 {
   overflow-x: hidden;
   padding: var(--space-3);
   min-width: 0;
+  /* min-height:0 lets this flex item shrink below its content height so the
+     pane — not the window — owns the scrolling. */
+  min-height: 0;
 }
 
 /* resizer strips (absolutely positioned; not .pane, so layout audits ignore them) */
@@ -974,6 +986,29 @@ h3 {
   color: var(--danger);
 }
 
+/* ---------- AI budget chip (workbench header, next to the timer) ---------- */
+
+.budget-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: var(--text-md);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+  color: var(--ink);
+}
+.budget-chip svg {
+  color: var(--accent);
+}
+.budget-chip.low {
+  color: var(--warn);
+}
+.budget-chip.low svg {
+  color: var(--warn);
+}
+
 /* ---------- results pane ---------- */
 
 .compile-line {
@@ -1094,6 +1129,10 @@ h3 {
   gap: var(--space-3);
   padding: var(--space-3);
   min-width: 0;
+  /* min-height:0 is load-bearing: without it this flex item refuses to shrink
+     below the full conversation height, the assistant pane grows past the
+     viewport, and the chat input row is pushed off-screen (unreachable). */
+  min-height: 0;
 }
 
 .chat-note {

@@ -14,6 +14,7 @@ import type {
   AssessmentStatus,
   AssessmentSummary,
   AssessmentView,
+  AiBudgetView,
   Difficulty,
   EventType,
   HintRecord,
@@ -34,7 +35,7 @@ import {
   RUN_LIMITS_VISIBLE,
   RUN_LIMITS_HIDDEN,
 } from './sandbox/index.js';
-import { getAppSettings } from './settings.js';
+import { getAppSettings, getLlmSettings } from './settings.js';
 import { buildReportMarkdown, reportFilename } from './report.js';
 
 /** Parse the persisted generation-progress column; null when absent/empty. */
@@ -73,6 +74,9 @@ export interface AssessmentRow {
   last_error: string | null;
   question_id: string | null;
   generation_progress_json: string;
+  ai_tokens_used: number;
+  ai_requests_used: number;
+  ai_budget_exhausted: string | null;
 }
 
 export interface QuestionRow {
@@ -325,6 +329,17 @@ export function startAssessment(id: string): void {
   setStatus(id, 'IN_PROGRESS');
   logEvent(id, 'starter_loaded', { len: q.starter_code.length });
   captureSnapshot(id, 'start', q.starter_code);
+  if (config.aiAssistanceEnabled) {
+    // Budget counters start at zero on the row; the event records what this
+    // assessment's AI constraints are, so the report and evaluator see them.
+    logEvent(id, 'ai_budget_initialized', {
+      mode: config.aiAssistanceMode,
+      tokenBudget: config.aiTokenBudget,
+      perResponseLimit: config.aiMaxOutputTokens,
+      maxRequests: config.aiMaxRequests,
+      reasoningLevel: config.aiReasoningLevel,
+    });
+  }
 }
 
 const lastCodeEventTs = new Map<string, number>();
@@ -435,7 +450,10 @@ export async function runVisibleTestsAsync(id: string): Promise<ExecOutcome & { 
   const row = getAssessmentRow(id);
   if (!row) throw new Error('Assessment not found');
   if (getStatus(id) !== 'IN_PROGRESS') throw new Error('Visible tests can only run while in progress');
-  if (!row.working_code) throw new Error('No code saved yet');
+  // Null = never saved (not started yet). An EMPTY string is a legitimate
+  // started state — the editor begins empty for clean problems — and running
+  // it honestly produces a compile failure.
+  if (row.working_code == null) throw new Error('No code saved yet');
   const q = getQuestionRow(row.question_id!);
   if (!q) throw new Error('Question missing');
   const tests = getTests(q.id, ['visible']);
@@ -492,7 +510,7 @@ export async function submitAssessment(id: string, opts: { auto?: boolean } = {}
   if (st !== 'IN_PROGRESS') {
     throw new Error(`Cannot submit from status ${st}`);
   }
-  if (!row.working_code) throw new Error('No code saved yet');
+  if (row.working_code == null) throw new Error('No code saved yet');
 
   const q = getQuestionRow(row.question_id!);
   if (!q) throw new Error('Question missing');
@@ -625,6 +643,54 @@ function tests_count(assessmentId: string, kind: 'visible' | 'hidden'): number {
   return getTests(q.id, [kind]).length;
 }
 
+/**
+ * Client-safe AI budget + collaboration counters for one assessment.
+ * Token figures mix provider-actual and estimated values; `estimatedTurns`
+ * discloses how many recorded turns are estimates (never presented as exact).
+ */
+export function getAiBudgetView(assessmentId: string): AiBudgetView {
+  const row = getAssessmentRow(assessmentId)!;
+  const config = JSON.parse(row.config_json) as AssessmentConfig;
+  const provider = getLlmSettings().provider;
+  const used = row.ai_tokens_used ?? 0;
+  const counts = queryOne<{ estimated: number; blocked: number; codeGen: number; inserts: number }>(
+    `SELECT
+       COALESCE(SUM(CASE WHEN tokens_estimated = 1 THEN 1 ELSE 0 END), 0) AS estimated,
+       COALESCE(SUM(blocked), 0) AS blocked,
+       COALESCE(SUM(code_generated), 0) AS codeGen
+     FROM assistant_messages WHERE assessment_id = ? AND role = 'assistant'`,
+    assessmentId,
+  );
+  const inserts = Number(
+    queryOne<{ c: number | bigint }>(
+      "SELECT COUNT(*) AS c FROM events WHERE assessment_id = ? AND type = 'code_inserted_from_assistant'",
+      assessmentId,
+    )?.c ?? 0,
+  );
+  return {
+    mode: config.aiAssistanceMode,
+    totalTokens: config.aiTokenBudget,
+    usedTokens: used,
+    remainingTokens: Math.max(0, config.aiTokenBudget - used),
+    requestsUsed: row.ai_requests_used ?? 0,
+    requestsMax: config.aiMaxRequests,
+    perResponseLimit: config.aiMaxOutputTokens,
+    reasoningLevel: config.aiReasoningLevel,
+    // Only the OpenAI-compatible client sends a reasoning parameter; the stub
+    // and the Anthropic-compatible client do not — the UI warns accordingly.
+    reasoningApplied:
+      config.aiReasoningLevel !== 'off' && provider === 'openai',
+    estimatedTurns: Number(counts?.estimated ?? 0),
+    blockedTurns: Number(counts?.blocked ?? 0),
+    codeGeneratedTurns: Number(counts?.codeGen ?? 0),
+    codeInserts: inserts,
+    exhausted:
+      row.ai_budget_exhausted === 'tokens' || row.ai_budget_exhausted === 'requests'
+        ? row.ai_budget_exhausted
+        : null,
+  };
+}
+
 /** Generate the report and move EVALUATED -> REPORT_GENERATED (terminal). */
 export async function finishAssessment(id: string): Promise<void> {
   const row = getAssessmentRow(id);
@@ -649,17 +715,25 @@ export function requestHint(id: string): HintRecord {
   const index = hintEvents.length;
   if (index >= 3) throw new Error('All hints have been revealed');
 
-  const explanations = JSON.parse(q.bug_explanations_json) as { description: string; fix: string }[];
+  // Approach hints (no planted bug to trace): progressive nudges derived from
+  // the question's intended approach — understand the problem, outline the
+  // approach, then the key insight.
+  const approach = q.intended_approach.trim();
+  const sentences = approach.split(/(?<=[.!?])\s+/).filter(Boolean);
   let text: string;
   if (index === 0) {
-    text = `This challenge is about ${q.topic.toLowerCase()}. The program compiles and runs, so the defect is a logical one. Trace one failing visible test by hand, line by line, and compare what your code does with what the problem statement says it should do.`;
+    text =
+      `This challenge is about ${q.topic.toLowerCase()}. Before coding, restate the problem in your own ` +
+      'words: what exactly does the program read, what must it print, and which edge cases (empty input, ' +
+      'a single element, duplicates, boundaries, negatives) should your solution handle?';
   } else if (index === 1) {
-    text = explanations
-      .slice(0, 2)
-      .map((e, i) => `Direction ${i + 1}: ${e.description}`)
-      .join('\n');
+    const outline =
+      sentences.length > 1
+        ? sentences.slice(0, Math.ceil(sentences.length / 2)).join(' ')
+        : approach;
+    text = `Approach outline: ${outline}`;
   } else {
-    text = explanations.map((e) => `Fix: ${e.fix}`).join('\n');
+    text = `Key insight — the intended approach: ${approach}`;
   }
 
   logEvent(id, 'hint_requested', { index: index + 1, text });
@@ -863,6 +937,7 @@ export function getAssessmentView(id: string): AssessmentView {
     hints: config.hintsEnabled
       ? { enabled: true, revealed, max: 3 }
       : { enabled: false, revealed: [], max: 0 },
+    aiBudget: config.aiAssistanceEnabled ? getAiBudgetView(id) : null,
     hiddenSummary: postSubmit ? hiddenSummary : null,
     score: postSubmit ? score : null,
     reportReady: st === 'REPORT_GENERATED' && !!row.report_text,

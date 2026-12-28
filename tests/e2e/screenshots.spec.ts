@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import path from 'node:path';
+import { EASY_SOLUTION } from './fixture-solution';
 
 /**
  * Rendered verification for the UI/motion audit (spec acceptance criterion 15):
@@ -63,20 +64,19 @@ for (const theme of ['light', 'dark'] as const) {
       });
       await page.getByRole('button', { name: 'Start assessment' }).click();
       await expect(page.getByText('main.cpp')).toBeVisible();
+      // the editor starts empty (clean problem) — write the fixture solution,
+      // then run the visible tests
+      await page.evaluate((sol) => {
+        const ed = (window as unknown as { __dapEditor: { setValue(v: string): void } }).__dapEditor;
+        ed.setValue(sol);
+      }, EASY_SOLUTION);
       await page.getByRole('button', { name: 'Run visible tests' }).click();
-      await expect(page.getByText(/visible tests passed/)).toBeVisible({ timeout: 60_000 });
+      await expect(page.getByText(/2\/2 visible tests passed/)).toBeVisible({ timeout: 60_000 });
       await page.screenshot({
         path: path.join(OUT, `${theme}-1280-workbench.png`),
         fullPage: true,
       });
 
-      await page.evaluate(() => {
-        const ed = (window as unknown as { __dapEditor: { getValue(): string; setValue(v: string): void } })
-          .__dapEditor;
-        ed.setValue(ed.getValue().replace('if (x >= 0)', 'if (x > 0)'));
-      });
-      await page.getByRole('button', { name: 'Run visible tests' }).click();
-      await expect(page.getByText(/2\/2 visible tests passed/)).toBeVisible({ timeout: 60_000 });
       await page.getByRole('button', { name: 'Submit', exact: true }).click();
       await page.getByRole('alertdialog').getByRole('button', { name: 'Submit' }).click();
       await expect(page.getByRole('heading', { name: /Results —/ })).toBeVisible({ timeout: 90_000 });

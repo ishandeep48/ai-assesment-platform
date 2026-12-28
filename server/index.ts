@@ -38,7 +38,7 @@ import { getAnalytics } from './analytics.js';
 import { callOpenAI, callAnthropic, listModels, LlmError } from './llm/providers.js';
 import { GenerationError } from './llm/index.js';
 import { QuestionValidationError } from './questions.js';
-import { askAssistant, getAssistantTranscript, AssistantError } from './assistant.js';
+import { askAssistant, getAssistantTranscript, recordAssistantCodeInsert, AssistantError } from './assistant.js';
 import { parseLlmSettings } from '../shared/schemas.js';
 import { TOPIC_BANK } from './llm/prompt.js';
 
@@ -253,6 +253,23 @@ app.get('/api/assessments/:id/assistant', (req, res) => {
   res.json({ messages: getAssistantTranscript(req.params.id) });
 });
 
+// Explicit copy-to-editor attribution: the code itself reaches the editor
+// client-side and is persisted through the normal save path (snapshots +
+// code_modified events); this endpoint only records WHERE it came from.
+app.post(
+  '/api/assessments/:id/assistant/insert',
+  wrap((req, res) => {
+    const body = (req.body ?? {}) as { assistantMessageId?: unknown };
+    const messageId = body.assistantMessageId;
+    if (typeof messageId !== 'number' || !Number.isInteger(messageId) || messageId <= 0) {
+      res.status(400).json({ error: 'body.assistantMessageId must be a positive integer.' });
+      return;
+    }
+    recordAssistantCodeInsert(req.params.id, messageId);
+    res.json({ ok: true });
+  }),
+);
+
 app.post(
   '/api/assessments/:id/retry-generation',
   wrap(async (req, res) => {
@@ -342,7 +359,7 @@ const PORT = parseInt(process.env.PORT || '5177', 10);
 const timer = startTimer();
 
 const server = app.listen(PORT, () => {
-  console.log(`Debugging Assessment Platform API listening on http://localhost:${PORT}`);
+  console.log(`AI-Assisted Coding Assessment Platform API listening on http://localhost:${PORT}`);
   void probeBackends().then((s) => {
     if (s.active) {
       console.log(`Sandbox backend: ${s.active} (tier: ${s.tier})`);
