@@ -40,32 +40,32 @@ const browser = await chromium.launch({ channel: 'chrome' });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
 const page = await ctx.newPage();
 
-// Scroll through the landing so every IntersectionObserver reveal fires (they
-// never replay), let the transitions finish, then return to the top — otherwise
-// below-the-fold sections are captured in their hidden (opacity 0) state.
-async function settleLanding() {
-  await page.evaluate(async () => {
-    const height = document.body.scrollHeight;
-    for (let y = 0; y <= height; y += 350) {
-      window.scrollTo(0, y);
-      await new Promise((r) => setTimeout(r, 50));
-    }
-    window.scrollTo(0, height);
-    await new Promise((r) => setTimeout(r, 600));
-    window.scrollTo(0, 0);
-    await new Promise((r) => setTimeout(r, 600));
-  });
-}
-
-// landing (dark default, then light)
+// Landing (dark default, then light).
+//
+// prefers-reduced-motion neutralises every scroll-reveal (.lp-reveal -> opacity 1)
+// and the hero entrance ([data-rise] -> animation: none, base opacity 1) in CSS,
+// so the page sits fully visible on load and the full-page capture can never
+// catch a section hidden (opacity 0) or mid-transition — the glitch in the old
+// scroll-then-shoot shots. No scrolling, so the sticky nav stays put too.
+await page.emulateMedia({ reducedMotion: 'reduce' });
 await page.goto(BASE + '/');
 await page.waitForLoadState('networkidle');
-await settleLanding();
+await sleep(400); // fonts + layout settle
+const revealCheck = await page.evaluate(() => {
+  const reveals = Array.from(document.querySelectorAll('.lp-reveal'));
+  return {
+    reducedMotion: matchMedia('(prefers-reduced-motion: reduce)').matches,
+    reveals: reveals.length,
+    hidden: reveals.filter((el) => getComputedStyle(el).opacity !== '1').length,
+  };
+});
+console.log('landing reveal check:', JSON.stringify(revealCheck));
 await page.screenshot({ path: path.join(OUT, 'landing-dark.png'), fullPage: true });
 await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
 await sleep(300);
 await page.screenshot({ path: path.join(OUT, 'landing-light.png'), fullPage: true });
 await page.evaluate(() => document.documentElement.removeAttribute('data-theme'));
+await page.emulateMedia({ reducedMotion: 'no-preference' });
 
 // dashboard
 await page.goto(BASE + '/app');
