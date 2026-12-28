@@ -256,7 +256,7 @@ h3 {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 7px 12px;
+  padding: 7px 9px;
   border-radius: var(--radius-control);
   color: var(--ink-2);
   font-size: var(--text-sm);
@@ -283,6 +283,24 @@ h3 {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+}
+
+/* The sandbox chip is icon-only: tier is carried by icon + colour and the
+   full description lives in the tooltip. Hiding the text frees ~90px so the
+   nav never pushes Settings off-screen. (Mobile already hid it.) */
+.topnav .chip-text {
+  display: none;
+}
+
+/* A single row cannot fit brand + six labelled items + actions inside the
+   content column until ~1228px, and the two-row mobile strip cannot fit them
+   below ~720px either — so collapse the labels to icons across that whole
+   range (tooltip + aria-label keep them identifiable). Above 1227px the full
+   labels return. */
+@media (max-width: 1227px) {
+  .topnav-nav .nav-label {
+    display: none;
+  }
 }
 
 /* ---------- buttons ---------- */

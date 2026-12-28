@@ -188,6 +188,8 @@ function TopNav() {
               key={item.label}
               to={item.to}
               end={item.end}
+              title={item.label}
+              aria-label={item.label}
               className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
             >
               <item.icon className="nav-icon" size={16} strokeWidth={1.9} aria-hidden="true" />
