@@ -1,0 +1,29 @@
+# One-command host:  docker compose up --build   ->  http://localhost:5177
+services:
+  app:
+    build: .
+    ports:
+      - "5177:5177"
+    volumes:
+      - app-data:/app/data
+    environment:
+      # --- LLM ---------------------------------------------------------------
+      # Inside the container "localhost" is the container, NOT your host. A local
+      # Qwen on the host at :8082 is therefore reached via host.docker.internal
+      # (mapped to the host gateway below). Override any of these in a .env file
+      # or your shell; the defaults match the current local-Qwen setup.
+      LLM_BASE_URL: ${LLM_BASE_URL:-http://host.docker.internal:8082/v1}
+      LLM_MODEL: ${LLM_MODEL:-qwen4-35b-a3b-iq4r}
+      LLM_API_KEY: ${LLM_API_KEY:-local}
+      LLM_REASONING_EFFORT: ${LLM_REASONING_EFFORT:-none}
+      # --- sandbox -----------------------------------------------------------
+      # The container is the isolation boundary. Auto-detect still prefers
+      # bubblewrap/docker when the host permits; insecure is the guaranteed floor.
+      ENABLE_INSECURE_SANDBOX: "true"
+    extra_hosts:
+      # Makes host.docker.internal resolve on Linux too (Docker Desktop has it built in).
+      - "host.docker.internal:host-gateway"
+    restart: unless-stopped
+
+volumes:
+  app-data:

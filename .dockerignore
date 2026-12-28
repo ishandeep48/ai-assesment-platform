@@ -1,0 +1,12 @@
+# Keep the build context small + avoid baking host state into the image.
+node_modules
+web/dist
+data
+.git
+.gitignore
+test-results
+playwright-report
+tests
+docs
+scripts
+*.log
