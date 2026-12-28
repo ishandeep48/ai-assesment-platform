@@ -181,6 +181,18 @@ ALTER TABLE assessments ADD COLUMN user_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_assessments_user ON assessments(user_id);
 `;
 
+// V7: per-user settings (additive). The global `settings` table stays as the
+// instance default; `user_settings` holds per-user overrides keyed by
+// (user_id, key). A user's effective setting = global merged with their own.
+const SCHEMA_V7 = `
+CREATE TABLE IF NOT EXISTS user_settings (
+  user_id TEXT NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (user_id, key)
+);
+`;
+
 /**
  * Forward-only migration. Backs the DB file up before applying so a failed
  * migration can always be restored from data/app.db.bak-<ts>.
@@ -254,6 +266,15 @@ export function initDb(): void {
     }
     db.exec(SCHEMA_V6);
     db.prepare('UPDATE schema_version SET version = 6').run();
+  }
+
+  if (version < 7) {
+    if (existed && fs.statSync(DB_PATH).size > 0) {
+      const bak = `${DB_PATH}.bak-${Date.now()}`;
+      fs.copyFileSync(DB_PATH, bak);
+    }
+    db.exec(SCHEMA_V7);
+    db.prepare('UPDATE schema_version SET version = 7').run();
   }
 
   // Boot-time sweep: remove stale run directories from interrupted sessions.

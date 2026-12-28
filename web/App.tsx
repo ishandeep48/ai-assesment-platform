@@ -168,8 +168,8 @@ const NAV: { to: string; end?: boolean; label: string; icon: LucideIcon }[] = [
 function TopNav() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-  // Instance configuration (Settings) is admin-only; everyone else gets Profile.
-  const items = NAV.filter((item) => item.to !== '/app/settings' || user?.role === 'admin');
+  // Settings is per-user now: every account configures its own LLM + defaults.
+  const items = NAV;
   return (
     <header className="topnav">
       <div className="topnav-inner">
@@ -271,13 +271,6 @@ function AppRoute({ children }: { children: React.ReactNode }) {
   return <Shell>{children}</Shell>;
 }
 
-/** Instance configuration (LLM, scoring, sandbox) is admin-only. */
-function AdminOnly({ children }: { children: React.ReactNode }) {
-  const { user } = useAuth();
-  if (user && user.role !== 'admin') return <Navigate to="/app" replace />;
-  return <>{children}</>;
-}
-
 export default function App() {
   return (
     <AuthProvider>
@@ -348,9 +341,7 @@ export default function App() {
           path="/app/settings"
           element={
             <AppRoute>
-              <AdminOnly>
-                <Settings />
-              </AdminOnly>
+              <Settings />
             </AppRoute>
           }
         />

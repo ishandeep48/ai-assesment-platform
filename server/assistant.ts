@@ -377,6 +377,8 @@ export interface GuardContext {
   code: string;
   /** The candidate-visible problem description (output of formatProblemContext). */
   problem: string;
+  /** Whose LLM settings the guard call uses; omitted = the instance default. */
+  userId?: string;
 }
 
 export type GuardFn = (draftReply: string, ctx: GuardContext) => Promise<'BLOCK' | 'PASS'>;
@@ -397,7 +399,7 @@ async function runGuardCall(
   systemPrompt: string,
   question: string,
 ): Promise<'BLOCK' | 'PASS'> {
-  const settings = getLlmSettings();
+  const settings = getLlmSettings(ctx.userId);
   if (settings.provider === 'stub') return 'PASS';
   const call = settings.provider === 'anthropic' ? callAnthropic : callOpenAI;
   try {
@@ -530,7 +532,7 @@ export async function askAssistant(
   const type: AssessmentType = row.type === 'debugging' ? 'debugging' : 'coding';
   const q = getAssistantQuestionContext(assessmentId);
   const history = getAssistantTranscript(assessmentId);
-  const settings = getLlmSettings();
+  const settings = getLlmSettings(row.user_id ?? undefined);
 
   // ---- budget enforcement (before the call) ----
   // A blocked request consumes nothing; the exhaustion event is logged exactly
@@ -622,7 +624,7 @@ export async function askAssistant(
 
   // The guard judges the draft against the ACTUAL candidate-visible context
   // (code + problem), never the secrets — under the active contract's rules.
-  const guardCtx: GuardContext = { code, problem: formatProblemContext(q) };
+  const guardCtx: GuardContext = { code, problem: formatProblemContext(q), userId: row.user_id ?? undefined };
   const activeGuard: GuardFn =
     guard ?? (mode === 'collaborative' ? collaborativeGuard : realGuard);
   const refusal = mode === 'collaborative' ? REFUSAL_TEXT_COLLABORATIVE : REFUSAL_TEXT;

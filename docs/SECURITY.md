@@ -100,9 +100,10 @@ loudly in this state — the platform never pretends a question was validated.
 
 ## Data handling
 
-- **API keys / LLM credentials:** stored server-side in `data/app.db` (settings table),
-  seeded from `.env`. The REST API returns only `apiKeySet: true|false` — the key value
-  is never serialized to any client, log, or report.
+- **API keys / LLM credentials:** stored server-side in `data/app.db` — an instance default
+  in the `settings` table (seeded from `.env`) plus a per-user override in `user_settings`.
+  The REST API returns only `apiKeySet: true|false` — the key value is never serialized to
+  any client, log, or report.
 - **Hidden tests:** stored in the `tests` table (`kind='hidden'`). The client-facing
   assessment view is built field-by-field (allowlist projection) and never queries hidden
   rows outside the submit path. An automated leak test asserts hidden inputs/expected
@@ -121,8 +122,8 @@ loudly in this state — the platform never pretends a question was validated.
 ## Web hardening & deployment
 
 The server sets defensive HTTP headers on every response and rate-limits the API. These
-matter when the instance is reachable beyond a single trusted machine; they do **not** turn
-the app into a multi-user service (see the caveats below).
+matter when the instance is reachable beyond a single trusted machine. Accounts and per-user
+isolation (below) are what make multi-user access safe; the headers harden the transport.
 
 **Security headers** (set on every response):
 
@@ -153,14 +154,14 @@ in-progress work is untouched. **Off by default** — nothing is ever deleted un
 
 ### Caveats for exposing this beyond localhost
 
-- **Still single-user.** There is no authentication, no sessions, and no per-user data
-  isolation. Anyone who can reach the server can read and change every assessment, the
-  settings (including the stored LLM key), and the account-data wipe. Headers and rate
-  limiting do not fix this.
 - **HTTPS is your reverse proxy's job.** The app serves plain HTTP. Put it behind
-  Caddy / nginx / a tunnel for TLS; the headers above are sent regardless.
-- **The LLM key lives server-side** in `data/app.db`. On a shared or public host that is a
-  secret at rest on the server — a client-side (BYOK) key model would remove it entirely.
+  Caddy / nginx / a tunnel for TLS; the headers above are sent regardless. Set
+  `DAP_COOKIE_SECURE=1` so session cookies travel only over HTTPS.
+- **LLM keys live server-side, per user.** Each account's LLM settings — including their API
+  key — are stored in `data/app.db` (`user_settings`), layered over the instance default. The
+  REST API masks the key (`apiKeySet`), but on a shared or public host these are secrets at
+  rest that an admin with DB access could read. The planned client-side (BYOK) model — calling
+  the LLM from the browser — would remove them from the server entirely.
 
 ## Authentication & per-user isolation
 
@@ -181,15 +182,17 @@ in-progress work is untouched. **Off by default** — nothing is ever deleted un
   tests, events, snapshots, runs, assistant messages) hang off the assessment via foreign
   keys, so they are isolated transitively. An automated test asserts one account cannot
   list, act on, or clear another's data.
-- **Admin vs user.** Instance configuration — the LLM provider/key, scoring policy, sandbox
-  re-probe — is **admin-only** (`PUT /api/settings`, test-connection, detect-models and
-  sandbox/reprobe return `403` for non-admins, and the Settings page is hidden). Every
-  authenticated user gets isolated assessments, analytics and a **profile** page (display
-  name + "clear my data", which wipes only their own account).
+- **Per-user settings.** Every authenticated user gets their own Settings page: their own LLM
+  provider/key/model, scoring policy and new-assessment defaults. These are stored per account
+  in `user_settings` and resolved as built-in defaults ← instance global ← the user's override,
+  so an account with no override inherits the instance configuration. The API masks each key
+  (`apiKeySet`). The only admin-only action is the sandbox re-probe (`POST /api/sandbox/reprobe`
+  returns `403` for non-admins and its button is hidden). Every user also gets isolated
+  assessments, analytics and a **profile** page (display name + "clear my data").
 - **What this is not.** No email verification, no password reset, no per-account login
-  lockout beyond the global API rate limit, and no per-user API keys — the LLM endpoint and
-  any key stay instance-wide (admin-configured). The BYOK design below is what would keep
-  keys entirely client-side.
+  lockout beyond the global API rate limit. Per-user API keys are stored server-side for now;
+  the planned BYOK redesign (LLM calls made from the browser) is what would keep keys entirely
+  client-side.
 
 ## The AI assistant (two contracts, one structural seam)
 

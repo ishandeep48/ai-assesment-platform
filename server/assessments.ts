@@ -80,6 +80,8 @@ export interface AssessmentRow {
   ai_tokens_used: number;
   ai_requests_used: number;
   ai_budget_exhausted: string | null;
+  /** Owning account; null only for pre-auth legacy rows before adoption. */
+  user_id: string | null;
 }
 
 export interface QuestionRow {
@@ -248,6 +250,7 @@ async function runGeneration(assessmentId: string): Promise<void> {
       },
       report,
       controller.signal,
+      row.user_id ?? undefined,
     );
     // Cancelled mid-generation (e.g. the stub finished but cancel landed): leave
     // the row CANCELLED — cancelGeneration() already recorded it. Validation is
@@ -595,7 +598,7 @@ export async function submitAssessment(id: string, opts: { auto?: boolean } = {}
   }
 
   const hintsUsed = getEvents(id).filter((e) => e.type === 'hint_requested').length;
-  const app = getAppSettings();
+  const app = getAppSettings(row.user_id ?? undefined);
 
   const scoreInput: ScoringInput = {
     hiddenTotal,
@@ -669,7 +672,7 @@ function tests_count(assessmentId: string, kind: 'visible' | 'hidden'): number {
 export function getAiBudgetView(assessmentId: string): AiBudgetView {
   const row = getAssessmentRow(assessmentId)!;
   const config = JSON.parse(row.config_json) as AssessmentConfig;
-  const provider = getLlmSettings().provider;
+  const provider = getLlmSettings(row.user_id ?? undefined).provider;
   const used = row.ai_tokens_used ?? 0;
   const counts = queryOne<{ estimated: number; blocked: number; codeGen: number; inserts: number }>(
     `SELECT

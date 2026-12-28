@@ -24,22 +24,53 @@ const DEFAULT_APP: AppSettings = {
   defaultRevealHiddenAfter: false,
 };
 
-function readJson<T>(key: string, fallback: T): T {
-  const row = queryOne<{ value: string }>('SELECT value FROM settings WHERE key = ?', key);
-  if (!row) return fallback;
+function parseJson<T>(value: string): Partial<T> | null {
   try {
-    return { ...fallback, ...JSON.parse(row.value) };
+    return JSON.parse(value) as Partial<T>;
   } catch {
-    return fallback;
+    return null;
   }
 }
 
-function writeJson(key: string, value: unknown): void {
+/** Effective setting = built-in defaults ← instance global ← the user's override. */
+function readJson<T>(key: string, fallback: T, userId?: string): T {
+  let out: T = { ...fallback };
+  const g = queryOne<{ value: string }>('SELECT value FROM settings WHERE key = ?', key);
+  if (g) {
+    const parsed = parseJson<T>(g.value);
+    if (parsed) out = { ...out, ...parsed };
+  }
+  if (userId) {
+    const u = queryOne<{ value: string }>(
+      'SELECT value FROM user_settings WHERE user_id = ? AND key = ?',
+      userId,
+      key,
+    );
+    if (u) {
+      const parsed = parseJson<T>(u.value);
+      if (parsed) out = { ...out, ...parsed };
+    }
+  }
+  return out;
+}
+
+/** Instance-wide default (seeded from env); inherited by every user. */
+function writeGlobal(key: string, value: unknown): void {
   getDb()
     .prepare(
       'INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
     )
     .run(key, JSON.stringify(value));
+}
+
+/** Per-user override row. */
+function writeUserSetting(key: string, userId: string, value: unknown): void {
+  getDb()
+    .prepare(
+      `INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?)
+       ON CONFLICT(user_id, key) DO UPDATE SET value = excluded.value`,
+    )
+    .run(userId, key, JSON.stringify(value));
 }
 
 /** Seed settings from environment once (DB is the source of truth afterwards). */
@@ -60,10 +91,10 @@ export function seedSettingsFromEnv(): void {
       temperature: floatEnv('LLM_TEMPERATURE', DEFAULT_LLM_SETTINGS.temperature),
       reasoningEffort: process.env.LLM_REASONING_EFFORT || '',
     };
-    writeJson(LLM_KEY, parseLlmSettings(env));
+    writeGlobal(LLM_KEY, parseLlmSettings(env));
   }
   const hasApp = db.prepare('SELECT 1 FROM settings WHERE key = ?').get(APP_KEY);
-  if (!hasApp) writeJson(APP_KEY, DEFAULT_APP);
+  if (!hasApp) writeGlobal(APP_KEY, DEFAULT_APP);
 }
 
 function intEnv(name: string, fallback: number): number {
@@ -75,14 +106,14 @@ function floatEnv(name: string, fallback: number): number {
   return Number.isFinite(v) ? v : fallback;
 }
 
-export function getLlmSettings(): LlmSettings {
-  return parseLlmSettings(readJson<Partial<LlmSettings>>(LLM_KEY, DEFAULT_LLM_SETTINGS));
+export function getLlmSettings(userId?: string): LlmSettings {
+  return parseLlmSettings(readJson<Partial<LlmSettings>>(LLM_KEY, DEFAULT_LLM_SETTINGS, userId));
 }
 
-export function updateLlmSettings(patch: Partial<LlmSettings>): LlmSettings {
-  const merged = { ...getLlmSettings(), ...patch };
+export function updateLlmSettings(userId: string, patch: Partial<LlmSettings>): LlmSettings {
+  const merged = { ...getLlmSettings(userId), ...patch };
   const parsed = parseLlmSettings(merged);
-  writeJson(LLM_KEY, parsed);
+  writeUserSetting(LLM_KEY, userId, parsed);
   return parsed;
 }
 
@@ -92,12 +123,12 @@ export function publicLlmSettings(s: LlmSettings) {
   return { ...rest, apiKeySet: apiKey.length > 0 };
 }
 
-export function getAppSettings(): AppSettings {
-  return readJson<AppSettings>(APP_KEY, DEFAULT_APP);
+export function getAppSettings(userId?: string): AppSettings {
+  return readJson<AppSettings>(APP_KEY, DEFAULT_APP, userId);
 }
 
-export function updateAppSettings(patch: Partial<AppSettings>): AppSettings {
-  const merged = { ...getAppSettings(), ...patch };
-  writeJson(APP_KEY, merged);
+export function updateAppSettings(userId: string, patch: Partial<AppSettings>): AppSettings {
+  const merged = { ...getAppSettings(userId), ...patch };
+  writeUserSetting(APP_KEY, userId, merged);
   return merged;
 }

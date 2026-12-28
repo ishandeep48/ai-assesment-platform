@@ -161,12 +161,13 @@ docker compose up --build    # -> http://localhost:5177
 
 Data persists in the `app-data` volume. `LLM_BASE_URL` defaults to `host.docker.internal`
 (a host-local model); a remote LLM needs its routable address — see the comments in
-`docker-compose.yml`. It is single-user, plain HTTP with no auth — read the deployment
-caveats in [`docs/SECURITY.md`](docs/SECURITY.md) before exposing it.
+`docker-compose.yml`. The first account registered becomes the admin. It serves plain HTTP —
+read the deployment caveats in [`docs/SECURITY.md`](docs/SECURITY.md) before exposing it.
 
 ## Configure your LLM server
 
-Open **Settings** in the app:
+Settings are **per account** — each user configures (and is limited to) their own LLM endpoint,
+key and model, layered over the instance default. Open **Settings** in the app:
 
 1. Pick a dialect — **OpenAI-compatible** (Ollama, LM Studio, vLLM, OpenRouter, …) or
    **Anthropic-compatible** — and enter a host + port (or a full base URL).
@@ -188,15 +189,16 @@ explicit confirmation. LLM settings, scoring policy and theme are kept.
 
 - **Accounts & isolation** — username/password sign-in (scrypt-hashed passwords, httpOnly
   sessions) with per-user data isolation: every assessment belongs to one account and no
-  user can read or change another's. The first account registered becomes the admin (it
-  owns the LLM / scoring settings); everyone else gets isolated assessments + a profile.
+  user can read or change another's. The first account registered becomes the admin. Every
+  user gets isolated assessments, analytics and a profile — plus their own **Settings** (LLM
+  provider/key/model, scoring policy, defaults), stored per account.
 - User code is never executed inside the server process — only inside the isolated sandbox
   (CPU / memory / time / output limits, filesystem and network restrictions).
 - Hidden tests, the reference solution and scoring internals stay server-side until
   submission.
-- API keys stay server-side; the only outbound calls are to your configured LLM endpoint,
-  which is guarded against SSRF (cloud-metadata / link-local targets refused; local, LAN
-  and tailnet LLMs allowed).
+- Each account's API key is stored server-side (per user, masked in API responses); the only
+  outbound calls are to your configured LLM endpoint, which is guarded against SSRF
+  (cloud-metadata / link-local targets refused; local, LAN and tailnet LLMs allowed).
 - Defensive HTTP headers on every response (CSP locked to the self-hosted bundle, frame
   embedding denied, `nosniff`) and `/api` rate limiting (default 2000 req / 5 min / IP,
   configurable via `DAP_RATE_LIMIT_MAX` / `DAP_RATE_LIMIT_WINDOW_MS`).

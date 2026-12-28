@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api, type SettingsView, type SandboxStatusView } from '../api';
 import { ConfirmDialog, ErrorNote } from '../App';
+import { useAuth } from '../auth';
 
 interface LlmForm {
   provider: 'openai' | 'anthropic' | 'stub';
@@ -17,6 +18,7 @@ interface LlmForm {
 }
 
 export default function Settings() {
+  const { user } = useAuth();
   const [settings, setSettings] = useState<SettingsView | null>(null);
   const [sandbox, setSandbox] = useState<SandboxStatusView | null>(null);
   const [form, setForm] = useState<LlmForm | null>(null);
@@ -188,8 +190,8 @@ export default function Settings() {
     <div>
       <h1 className="page-title">Settings</h1>
       <p className="page-sub">
-        Local-first configuration. The API key never leaves the server — the browser only sees
-        whether a key is set.
+        Per-account configuration — your LLM endpoint, key and defaults. The key stays on this
+        server and is masked in API responses (the browser only sees whether one is set).
       </p>
 
       <ErrorNote error={error} />
@@ -484,14 +486,16 @@ export default function Settings() {
                   </span>
                 </div>
                 <p className="muted" style={{ fontSize: 'var(--text-xs)' }}>{sandbox.description}</p>
-                <button
-                  type="button"
-                  className="btn btn-sm btn-secondary"
-                  disabled={reprobing}
-                  onClick={reprobe}
-                >
-                  {reprobing ? 'Checking…' : 'Re-check backends'}
-                </button>
+                {user?.role === 'admin' && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-secondary"
+                    disabled={reprobing}
+                    onClick={reprobe}
+                  >
+                    {reprobing ? 'Checking…' : 'Re-check backends'}
+                  </button>
+                )}
               </>
             )}
             <p className="muted" style={{ fontSize: 'var(--text-xs)', marginBottom: 0 }}>

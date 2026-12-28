@@ -279,26 +279,26 @@ app.put(
 
 // --- settings --------------------------------------------------------------
 
-app.get('/api/settings', (_req, res) => {
-  res.json({ llm: publicLlmSettings(getLlmSettings()), app: getAppSettings() });
+app.get('/api/settings', (req, res) => {
+  const userId = (req as AuthedRequest).user!.userId;
+  res.json({ llm: publicLlmSettings(getLlmSettings(userId)), app: getAppSettings(userId) });
 });
 
 app.put(
   '/api/settings',
-  requireAdmin,
   wrap((req, res) => {
+    const userId = (req as AuthedRequest).user!.userId;
     const { llm, app: appPatch } = (req.body ?? {}) as { llm?: Record<string, unknown>; app?: Record<string, unknown> };
-    if (llm) updateLlmSettings(llm as Parameters<typeof updateLlmSettings>[0]);
-    if (appPatch) updateAppSettings(appPatch as Parameters<typeof updateAppSettings>[0]);
-    res.json({ llm: publicLlmSettings(getLlmSettings()), app: getAppSettings() });
+    if (llm) updateLlmSettings(userId, llm as Parameters<typeof updateLlmSettings>[1]);
+    if (appPatch) updateAppSettings(userId, appPatch as Parameters<typeof updateAppSettings>[1]);
+    res.json({ llm: publicLlmSettings(getLlmSettings(userId)), app: getAppSettings(userId) });
   }),
 );
 
 app.post(
   '/api/settings/test-connection',
-  requireAdmin,
   wrap(async (req, res) => {
-    const base = getLlmSettings();
+    const base = getLlmSettings((req as AuthedRequest).user!.userId);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const hasOverrides = Object.keys(body).length > 0;
     const s = hasOverrides ? parseLlmSettings({ ...base, ...body }) : base;
@@ -321,9 +321,8 @@ app.post(
 
 app.post(
   '/api/settings/detect-models',
-  requireAdmin,
   wrap(async (req, res) => {
-    const base = getLlmSettings();
+    const base = getLlmSettings((req as AuthedRequest).user!.userId);
     const body = (req.body ?? {}) as Record<string, unknown>;
     const s = Object.keys(body).length > 0 ? parseLlmSettings({ ...base, ...body }) : base;
     if (s.provider === 'stub') {

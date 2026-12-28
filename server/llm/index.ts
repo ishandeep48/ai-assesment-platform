@@ -89,6 +89,7 @@ export async function generateQuestion(
   validate: (raw: GeneratedQuestionRaw) => Promise<void>,
   report: ProgressReport,
   signal?: AbortSignal,
+  userId?: string,
 ): Promise<GenerationOutcome> {
   // A user-initiated cancel aborts the in-flight LLM request and stops the
   // pipeline between stages so no further calls are made.
@@ -96,7 +97,7 @@ export async function generateQuestion(
     if (signal?.aborted) throw new GenerationError('Generation cancelled.', []);
   };
   throwIfAborted();
-  const settings = getLlmSettings();
+  const settings = getLlmSettings(userId);
   const topic = pickTopic(config);
 
   // ---- stub: deterministic fixture, still walks the stage states ----
