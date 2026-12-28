@@ -4,7 +4,7 @@ import {
   ArrowRight,
   BarChart3,
   Bot,
-  Bug,
+  Code,
   Database,
   FileText,
   FlaskConical,
@@ -232,11 +232,11 @@ const LOOP_STEPS = [
   {
     icon: FlaskConical,
     title: 'Generate',
-    body: 'Pick a difficulty; your LLM server drafts the challenge and a three-stage pipeline validates it in the sandbox before you ever see it.',
+    body: 'Pick a type — debugging or coding — and a difficulty; your LLM server drafts the challenge and a three-stage pipeline validates it in the sandbox before you ever see it.',
   },
   {
     icon: Timer,
-    title: 'Fix',
+    title: 'Solve',
     body: 'A timed workbench: problem statement, editor, and visible tests. Run as often as you like — hints cost points.',
   },
   {
@@ -284,10 +284,10 @@ export default function Landing() {
         <div className="lp-nav-inner">
           <a className="brand lp-nav-brand" href="#top" aria-label="AI-Assisted Assessment Platform — top">
             <span className="brand-mark" aria-hidden="true">
-              <Bug size={16} strokeWidth={2.2} />
+              <Code size={16} strokeWidth={2.2} />
             </span>
             <span className="brand-text">
-              Debugging<span className="brand-sub">Assessment</span>
+              AI-Assisted<span className="brand-sub">Assessment</span>
             </span>
           </a>
           <nav className="lp-nav-links" aria-label="Landing sections">
@@ -313,16 +313,16 @@ export default function Landing() {
           <div className="lp-glow lp-glow-b" aria-hidden="true" />
           <div className="lp-hero-inner">
             <h1 className="lp-h1" data-rise="1">
-              The solution is
+              Debug it. Write it.
               <br />
-              yours to write.
+              You&apos;re the author.
             </h1>
             <p className="lp-lede" data-rise="2">
               This local-first platform generates timed C++17 challenges on your own machine — as
               DEBUGGING tasks (find and fix a planted bug in a starter program) or CODING tasks
               (write the solution from scratch) — with sandboxed execution, sealed hidden tests, and
               a guarded AI assistant at your side: it helps you understand and build, inside a token
-              budget, but the solution is always yours to write. Every run is graded in a
+              budget, but the solution is always yours to produce. Every run is graded in a
               transparent Markdown report.
             </p>
             <div className="lp-hero-cta" data-rise="3">
@@ -371,13 +371,14 @@ export default function Landing() {
                 Hidden test cases, the reference solution, and the scoring internals never reach the
                 candidate — or the AI assistant. Every generated challenge is validated by executing
                 its reference solution in the sandbox: expectations are auto-repaired against real
-                output, and a starter that crashes or hangs is rejected before you ever see it.
+                output. Debugging starters are additionally verified to compile and fail with wrong
+                output — never crash or hang — before you ever see them.
               </p>
             </div>
             <div className="lp-trust lp-reveal" data-d="2" aria-hidden="true">
               <div className="lp-trust-layer glass">
                 <span className="lp-trust-label">Visible to the candidate</span>
-                <span className="lp-trust-items">Problem · starter code · visible tests</span>
+                <span className="lp-trust-items">Problem · editor · visible tests</span>
               </div>
               <div className="lp-trust-seam">
                 <Lock size={14} />
@@ -397,7 +398,7 @@ export default function Landing() {
             <div className="lp-split-copy">
               <h2 className="lp-h2 lp-reveal">
                 <Bot size={22} className="lp-h2-icon" aria-hidden="true" />
-                The AI helps. You write.
+                The AI helps. You solve.
               </h2>
               <p className="lp-section-body lp-reveal" data-d="1">
                 The main mode is a read-only reference: it helps you understand the problem, C++
@@ -435,7 +436,8 @@ export default function Landing() {
             <div className="lp-split-copy">
               <h2 className="lp-h2 lp-reveal">Every run, remembered.</h2>
               <p className="lp-section-body lp-reveal" data-d="1">
-                Question History archives every generated challenge with the score you earned.
+                Question History archives every generated challenge — debugging or coding — with
+                the score you earned.
                 Performance Analysis aggregates your attempts server-side — score trends, timing,
                 and success rate — drawn with hand-built charts from your local history.
               </p>
@@ -493,11 +495,11 @@ export default function Landing() {
       <footer className="lp-footer">
         <span className="lp-footer-brand">
           <span className="brand-mark" aria-hidden="true">
-            <Bug size={14} strokeWidth={2.2} />
+            <Code size={14} strokeWidth={2.2} />
           </span>
-          AI-Assisted Coding Assessment Platform
+          AI-Assisted Assessment Platform
         </span>
-        <span className="lp-footer-meta">MIT · v0.4.0 · local-first, no telemetry</span>
+        <span className="lp-footer-meta">MIT · v0.5.0 · local-first, no telemetry</span>
         <a
           className="lp-footer-link"
           href="https://github.com/ishandeep48/assisted-debugging-platform"

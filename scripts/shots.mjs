@@ -40,9 +40,27 @@ const browser = await chromium.launch({ channel: 'chrome' });
 const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
 const page = await ctx.newPage();
 
+// Scroll through the landing so every IntersectionObserver reveal fires (they
+// never replay), let the transitions finish, then return to the top — otherwise
+// below-the-fold sections are captured in their hidden (opacity 0) state.
+async function settleLanding() {
+  await page.evaluate(async () => {
+    const height = document.body.scrollHeight;
+    for (let y = 0; y <= height; y += 350) {
+      window.scrollTo(0, y);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    window.scrollTo(0, height);
+    await new Promise((r) => setTimeout(r, 600));
+    window.scrollTo(0, 0);
+    await new Promise((r) => setTimeout(r, 600));
+  });
+}
+
 // landing (dark default, then light)
 await page.goto(BASE + '/');
 await page.waitForLoadState('networkidle');
+await settleLanding();
 await page.screenshot({ path: path.join(OUT, 'landing-dark.png'), fullPage: true });
 await page.evaluate(() => document.documentElement.setAttribute('data-theme', 'light'));
 await sleep(300);

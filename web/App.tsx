@@ -3,11 +3,13 @@ import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from '
 import {
   LayoutDashboard,
   // Sparkles, // Practice panel (commented out below)
-  Bug,
+  Code,
   // Code2, // Coding Assessments panel (commented out below)
   History,
   BarChart3,
   Settings as SettingsIcon,
+  SquarePen,
+  type LucideIcon,
 } from 'lucide-react';
 import { ThemeToggle, SandboxChip } from './chrome';
 import type { VisibleTestResult } from '@shared/types';
@@ -145,12 +147,12 @@ export function ErrorNote({ error }: { error: unknown }) {
 
 // ---------- sidebar ----------
 
-const NAV: { to: string; end?: boolean; label: string; icon: typeof Bug }[] = [
+const NAV: { to: string; end?: boolean; label: string; icon: LucideIcon }[] = [
   { to: '/app', end: true, label: 'Dashboard', icon: LayoutDashboard },
   // Unimplemented panels — commented out on request. Uncomment these (and the
   // matching icon imports above) to bring them back once they have pages.
   // { label: 'Practice', icon: Sparkles, soon: true },
-  { to: '/app/new', label: 'New Assessment', icon: Bug },
+  { to: '/app/new', label: 'New Assessment', icon: SquarePen },
   // { label: 'Coding Assessments', icon: Code2, soon: true },
   { to: '/app/history', label: 'Question History', icon: History },
   { to: '/app/analytics', label: 'Performance', icon: BarChart3 },
@@ -163,7 +165,7 @@ function TopNav() {
       <div className="topnav-inner">
         <Link to="/" className="brand" aria-label="AI-Assisted Assessment Platform — home">
           <span className="brand-mark" aria-hidden="true">
-            <Bug size={16} strokeWidth={2.2} />
+            <Code size={16} strokeWidth={2.2} />
           </span>
           <span className="brand-text">
             AI-Assisted<span className="brand-sub">Assessment</span>
