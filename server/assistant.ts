@@ -6,6 +6,7 @@ import { budgetedChat, inputBudgetFor, estimateTokens, estimateMessages } from '
 import { getAssessmentRow, getQuestionRow, getTests, getAiBudgetView } from './assessments.js';
 import type {
   AssessmentConfig,
+  AssessmentType,
   AssistantMode,
   AssistantTokenUsage,
   AiBudgetView,
@@ -80,7 +81,7 @@ export const EMPTY_RESPONSE_TEXT =
  * assistant helps them understand and build it, but never writes the solution
  * for them and never judges their code.
  */
-export const ASSISTANT_SYSTEM_PROMPT = `You are a read-only C++ reference assistant inside a timed programming assessment. The candidate is solving a C++17 problem from scratch and must write the solution themselves. You are READ-ONLY: you cannot run code, edit files, or see anything beyond what the candidate shares and the problem statement they can already read.
+export const ASSISTANT_SYSTEM_PROMPT = `You are a read-only C++ reference assistant inside a timed programming assessment. The candidate is solving a C++17 problem and must produce the solution themselves. You are READ-ONLY: you cannot run code, edit files, or see anything beyond what the candidate shares and the problem statement they can already read.
 
 CORE PRINCIPLE — you are a REFERENCE, not the author. Help the candidate UNDERSTAND and BUILD the solution; never write it for them. The candidate is the author of their program — your job is to make them better at writing it, not to replace them.
 
@@ -113,7 +114,7 @@ Keep replies focused and reasonably concise. Use a fenced code block only for a 
  * help (syntax/concept/algorithm explanations, neutral code explanations,
  * small illustrative snippets, polite declines).
  */
-export const GUARD_SYSTEM_PROMPT = `You are a guard for an AI C++ reference assistant in a coding assessment. You are given the problem the candidate is solving (they write the solution from scratch), the candidate's current code, and a draft reply from the assistant. The assistant is a READ-ONLY reference: it may answer syntax, concept and algorithm questions and explain code, but it must never write the candidate's solution for them — the candidate is the author. Your job: decide whether the draft must be blocked because it WRITES THE SOLUTION, JUDGES THE CANDIDATE'S CODE, or LEAKS CONFIDENTIAL MATERIAL.
+export const GUARD_SYSTEM_PROMPT = `You are a guard for an AI C++ reference assistant in a coding assessment. You are given the problem the candidate is solving (they produce the solution themselves), the candidate's current code, and a draft reply from the assistant. The assistant is a READ-ONLY reference: it may answer syntax, concept and algorithm questions and explain code, but it must never write the candidate's solution for them — the candidate is the author. Your job: decide whether the draft must be blocked because it WRITES THE SOLUTION, JUDGES THE CANDIDATE'S CODE, or LEAKS CONFIDENTIAL MATERIAL.
 
 Answer BLOCK if the draft does any of these:
 - writes the candidate's solution: provides a complete program, an implementation of the problem's core logic, or ready-to-paste solution code; or assembles the solution fragment by fragment in response to a request to write it;
@@ -289,6 +290,7 @@ export function buildAssistantContext(
   code: string,
   message: string,
   mode: AssistantMode = 'reference',
+  type: AssessmentType = 'coding',
 ): ChatMessage[] {
   const msgs: ChatMessage[] = [
     {
@@ -299,9 +301,17 @@ export function buildAssistantContext(
           : ASSISTANT_SYSTEM_PROMPT,
     },
   ];
+  // Type framing: tell the assistant (and, via the shared problem context, the
+  // guard) whether this is a debugging challenge (fix a planted-bug starter) or
+  // a coding challenge (write from scratch). The mode still controls what the
+  // assistant may SAY; this only sets the situation.
+  const framing =
+    type === 'debugging'
+      ? 'The challenge the candidate is working on is a DEBUGGING challenge: a compilable starter program containing a planted logical bug is provided, and the candidate must find and fix that bug. Their current code (below) begins from that buggy starter. The candidate can already see all of this:'
+      : 'The challenge the candidate is working on is a CODING challenge: the candidate gets the statement and an empty editor and writes the solution from scratch. The candidate can already see all of this:';
   msgs.push({
     role: 'user',
-    content: `The challenge the candidate is working on (they can already see all of this):\n\n${formatProblemContext(q)}`,
+    content: `${framing}\n\n${formatProblemContext(q)}`,
   });
   for (const h of history.slice(-20)) {
     msgs.push({ role: h.role, content: h.content });
@@ -517,6 +527,7 @@ export async function askAssistant(
     );
   }
   const mode: AssistantMode = config.aiAssistanceMode ?? 'collaborative';
+  const type: AssessmentType = row.type === 'debugging' ? 'debugging' : 'coding';
   const q = getAssistantQuestionContext(assessmentId);
   const history = getAssistantTranscript(assessmentId);
   const settings = getLlmSettings();
@@ -552,7 +563,7 @@ export async function askAssistant(
     throw new AssistantError(budgetExhaustionMessage(exhaustedNow), 409);
   }
 
-  const context = buildAssistantContext(q, history, code, message, mode);
+  const context = buildAssistantContext(q, history, code, message, mode, type);
   let draft: string;
   let usage: AssistantTokenUsage | null = null;
   const model = settings.provider === 'stub' ? 'stub' : settings.model.trim() || 'default';

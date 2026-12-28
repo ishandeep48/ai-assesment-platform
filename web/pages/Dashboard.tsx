@@ -28,6 +28,16 @@ export const STATUS_LABEL: Record<string, string> = {
   REPORT_GENERATED: 'Report ready',
 };
 
+/** Assessment-kind badge (shared with Question History). */
+export const TYPE_LABEL: Record<string, string> = {
+  debugging: 'Debugging',
+  coding: 'Coding',
+};
+export const TYPE_PILL: Record<string, string> = {
+  debugging: 'pill pill-warn',
+  coding: 'pill pill-accent',
+};
+
 export default function Dashboard() {
   const navigate = useNavigate();
   const [items, setItems] = useState<AssessmentSummary[] | null>(null);
@@ -78,8 +88,8 @@ export default function Dashboard() {
         <div style={{ flex: 1, minWidth: 260 }}>
           <h1 className="page-title">Assessments</h1>
           <p className="page-sub">
-            Practice debugging with generated C++17 challenges. Hidden tests stay sealed until
-            you submit.
+            Practice with generated C++17 debugging and coding challenges. Hidden tests stay sealed
+            until you submit.
           </p>
         </div>
         <button type="button" className="btn btn-primary" onClick={() => navigate('/app/new')}>
@@ -117,6 +127,9 @@ export default function Dashboard() {
               <span className="dot" aria-hidden="true" />
               {STATUS_LABEL[active.status] ?? active.status}
             </span>
+            <span className={TYPE_PILL[active.type] ?? 'pill'}>
+              {TYPE_LABEL[active.type] ?? active.type}
+            </span>
             <strong>{active.title ?? 'Question generation in progress…'}</strong>
             <span className="muted" style={{ fontSize: 'var(--text-sm)' }}>
               {active.topic} · {active.difficulty}
@@ -136,7 +149,7 @@ export default function Dashboard() {
       {items !== null && items.length === 0 && (
         <div className="card empty-state">
           <div className="empty-title">No assessments yet</div>
-          <p>Run your first debugging assessment to see it here.</p>
+          <p>Run your first assessment to see it here.</p>
           <button type="button" className="btn btn-primary" onClick={() => navigate('/app/new')}>
             New assessment
           </button>
@@ -150,6 +163,7 @@ export default function Dashboard() {
               <tr>
                 <th>Date</th>
                 <th>Question</th>
+                <th>Type</th>
                 <th>Topic</th>
                 <th>Difficulty</th>
                 <th>Status</th>
@@ -167,6 +181,11 @@ export default function Dashboard() {
                   </td>
                   <td style={{ maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {a.title ?? '—'}
+                  </td>
+                  <td>
+                    <span className={TYPE_PILL[a.type] ?? 'pill'}>
+                      {TYPE_LABEL[a.type] ?? a.type}
+                    </span>
                   </td>
                   <td>{a.topic}</td>
                   <td>{a.difficulty}</td>

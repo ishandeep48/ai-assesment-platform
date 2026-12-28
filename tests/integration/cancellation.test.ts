@@ -23,6 +23,7 @@ seedSettingsFromEnv(); // LLM_PROVIDER unset -> stub provider
 const hasSandbox = !!(await sandboxMod.probeBackends()).active;
 
 const config: AssessmentConfig = {
+  type: 'coding',
   difficulty: 'Easy',
   language: 'cpp17',
   topic: 'Arrays',

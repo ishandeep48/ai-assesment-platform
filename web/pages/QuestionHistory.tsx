@@ -4,7 +4,7 @@ import { Search } from 'lucide-react';
 import { api } from '../api';
 import type { AssessmentSummary } from '@shared/types';
 import { ErrorNote } from '../App';
-import { STATUS_PILL, STATUS_LABEL } from './Dashboard';
+import { STATUS_PILL, STATUS_LABEL, TYPE_LABEL, TYPE_PILL } from './Dashboard';
 
 const DIFFICULTIES = ['Easy', 'Medium', 'Hard'] as const;
 
@@ -31,6 +31,7 @@ export default function QuestionHistory() {
 
   // Client-side filters over the archive.
   const [query, setQuery] = useState('');
+  const [type, setType] = useState<string>('all');
   const [difficulty, setDifficulty] = useState<string>('all');
   const [status, setStatus] = useState<string>('all');
 
@@ -50,6 +51,7 @@ export default function QuestionHistory() {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     return archive.filter((a) => {
+      if (type !== 'all' && a.type !== type) return false;
       if (difficulty !== 'all' && a.difficulty !== difficulty) return false;
       if (status !== 'all' && a.status !== status) return false;
       if (q && !a.title!.toLowerCase().includes(q) && !a.topic.toLowerCase().includes(q)) {
@@ -57,16 +59,17 @@ export default function QuestionHistory() {
       }
       return true;
     });
-  }, [archive, query, difficulty, status]);
+  }, [archive, query, type, difficulty, status]);
 
-  const hasFilters = query.trim() !== '' || difficulty !== 'all' || status !== 'all';
+  const hasFilters =
+    query.trim() !== '' || type !== 'all' || difficulty !== 'all' || status !== 'all';
 
   return (
     <div>
       <h1 className="page-title">Question History</h1>
       <p className="page-sub">
-        Every generated debugging challenge, with the result you scored on it. Filter by text,
-        difficulty or status.
+        Every generated challenge (debugging or coding), with the result you scored on it. Filter by
+        text, type, difficulty or status.
       </p>
 
       <ErrorNote error={error} />
@@ -95,6 +98,16 @@ export default function QuestionHistory() {
                 onChange={(e) => setQuery(e.target.value)}
               />
             </div>
+            <select
+              className="input select"
+              aria-label="Filter by assessment type"
+              value={type}
+              onChange={(e) => setType(e.target.value)}
+            >
+              <option value="all">All types</option>
+              <option value="debugging">Debugging</option>
+              <option value="coding">Coding</option>
+            </select>
             <select
               className="input select"
               aria-label="Filter by difficulty"
@@ -130,6 +143,7 @@ export default function QuestionHistory() {
                 className="btn btn-sm btn-ghost"
                 onClick={() => {
                   setQuery('');
+                  setType('all');
                   setDifficulty('all');
                   setStatus('all');
                 }}
@@ -151,6 +165,7 @@ export default function QuestionHistory() {
                   <tr>
                     <th>Date</th>
                     <th>Question</th>
+                    <th>Type</th>
                     <th>Topic</th>
                     <th>Difficulty</th>
                     <th>Status</th>
@@ -178,6 +193,11 @@ export default function QuestionHistory() {
                         }}
                       >
                         {a.title}
+                      </td>
+                      <td>
+                        <span className={TYPE_PILL[a.type] ?? 'pill'}>
+                          {TYPE_LABEL[a.type] ?? a.type}
+                        </span>
                       </td>
                       <td>{a.topic}</td>
                       <td>{a.difficulty}</td>

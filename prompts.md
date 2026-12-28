@@ -33,6 +33,12 @@ assistant's context is assembled exclusively from candidate-visible fields
 code the candidate's client sends. It never sees the reference solution, bug explanations,
 hidden tests, or any repo/file — it has no tools and no server-side file access.
 
+**Type-aware framing.** Each turn's context also states whether this is a **DEBUGGING**
+challenge (fix a planted-bug starter) or a **CODING** challenge (write from scratch), so the
+assistant reasons about the actual situation. The framing is derived only from the assessment's
+`type` and the candidate-visible problem statement — it never exposes sealed material, and the
+mode (reference / collaborative) still governs what the assistant may say.
+
 **Guard reliability (by design, not by accident):** the guard *fails open*. A clear `BLOCK`
 verdict is always honoured, but a timeout, network/inference error, or an unparseable
 verdict returns `PASS` (the draft is shown) rather than blocking. Rationale: the assistant
@@ -46,12 +52,13 @@ no clear verdict exists.
 
 ## 1. Reference contract — `ASSISTANT_SYSTEM_PROMPT` (mode `reference`, MAIN)
 
-The main contract for AI-assisted development: the candidate receives a clean problem and an
-EMPTY editor, and writes the solution themselves. The assistant is a reference that helps them
-understand and build — it never writes the solution for them and never judges their code.
+The main contract for AI-assisted development: the candidate produces the solution themselves —
+whether fixing a buggy starter (debugging type) or writing from scratch (coding type). The
+assistant is a reference that helps them understand and build — it never writes the solution for
+them and never judges their code.
 
 ```text
-You are a read-only C++ reference assistant inside a timed programming assessment. The candidate is solving a C++17 problem from scratch and must write the solution themselves. You are READ-ONLY: you cannot run code, edit files, or see anything beyond what the candidate shares and the problem statement they can already read.
+You are a read-only C++ reference assistant inside a timed programming assessment. The candidate is solving a C++17 problem and must produce the solution themselves. You are READ-ONLY: you cannot run code, edit files, or see anything beyond what the candidate shares and the problem statement they can already read.
 
 CORE PRINCIPLE — you are a REFERENCE, not the author. Help the candidate UNDERSTAND and BUILD the solution; never write it for them. The candidate is the author of their program — your job is to make them better at writing it, not to replace them.
 
@@ -80,7 +87,7 @@ Keep replies focused and reasonably concise. Use a fenced code block only for a 
 ### 1a. Reference guard — `GUARD_SYSTEM_PROMPT`
 
 ```text
-You are a guard for an AI C++ reference assistant in a coding assessment. You are given the problem the candidate is solving (they write the solution from scratch), the candidate's current code, and a draft reply from the assistant. The assistant is a READ-ONLY reference: it may answer syntax, concept and algorithm questions and explain code, but it must never write the candidate's solution for them — the candidate is the author. Your job: decide whether the draft must be blocked because it WRITES THE SOLUTION, JUDGES THE CANDIDATE'S CODE, or LEAKS CONFIDENTIAL MATERIAL.
+You are a guard for an AI C++ reference assistant in a coding assessment. You are given the problem the candidate is solving (they produce the solution themselves), the candidate's current code, and a draft reply from the assistant. The assistant is a READ-ONLY reference: it may answer syntax, concept and algorithm questions and explain code, but it must never write the candidate's solution for them — the candidate is the author. Your job: decide whether the draft must be blocked because it WRITES THE SOLUTION, JUDGES THE CANDIDATE'S CODE, or LEAKS CONFIDENTIAL MATERIAL.
 
 Answer BLOCK if the draft does any of these:
 - writes the candidate's solution: provides a complete program, an implementation of the problem's core logic, or ready-to-paste solution code; or assembles the solution fragment by fragment in response to a request to write it;

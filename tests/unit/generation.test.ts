@@ -3,7 +3,7 @@ import { blueprintSchema } from '../../shared/schemas.js';
 import {
   buildMessages,
   buildIdeationMessages,
-  SYSTEM_PROMPT_IDEATION,
+  SYSTEM_PROMPT_IDEATION_CODING,
 } from '../../server/llm/prompt.js';
 import { stubQuestion } from '../../server/llm/stub.js';
 import { generateQuestion } from '../../server/llm/index.js';
@@ -29,6 +29,7 @@ vi.mock('../../server/settings.js', () => ({
 }));
 
 const config: AssessmentConfig = {
+  type: 'coding',
   difficulty: 'Easy',
   language: 'cpp17',
   topic: 'Arrays',
@@ -95,13 +96,13 @@ describe('blueprintSchema', () => {
 
 describe('ideation prompt (stage 1)', () => {
   it('forbids code and test cases', () => {
-    expect(SYSTEM_PROMPT_IDEATION).toMatch(/NO code/i);
-    expect(SYSTEM_PROMPT_IDEATION).toMatch(/test cases/i);
+    expect(SYSTEM_PROMPT_IDEATION_CODING).toMatch(/NO code/i);
+    expect(SYSTEM_PROMPT_IDEATION_CODING).toMatch(/test cases/i);
   });
 
   it('sends topic + difficulty and asks for concept only', () => {
     const msgs = buildIdeationMessages(config, 'Arrays', ['Old Problem']);
-    expect(msgs[0].content).toBe(SYSTEM_PROMPT_IDEATION);
+    expect(msgs[0].content).toBe(SYSTEM_PROMPT_IDEATION_CODING);
     expect(msgs[1].content).toContain('Arrays');
     expect(msgs[1].content).toContain('Easy');
     expect(msgs[1].content).toMatch(/concept only/i);
@@ -121,6 +122,32 @@ describe('generation prompt (stage 2) embeds the blueprint', () => {
   it('omits the realize block when no blueprint is given', () => {
     const msgs = buildMessages(config, 'Arrays', []);
     expect(msgs[1].content).not.toContain('REALIZE EXACTLY THIS CONCEPT');
+  });
+});
+
+describe('type-aware generation prompts', () => {
+  const dbgConfig = { ...config, type: 'debugging' as const };
+  const dbgBlueprint = { ...blueprint, bug_nature: 'Off-by-one in the loop boundary.' };
+
+  it('debugging buildMessages uses the debugging system prompt and embeds bug_nature', () => {
+    const msgs = buildMessages(dbgConfig, 'Arrays', [], dbgBlueprint);
+    expect(msgs[0].content).toContain('debugging challenge');
+    expect(msgs[0].content).toContain('buggy_starter_code');
+    expect(msgs[1].content).toContain('The logical bug your buggy starter MUST contain');
+    expect(msgs[1].content).toContain('Off-by-one in the loop boundary.');
+  });
+
+  it('coding buildMessages never mentions the buggy starter', () => {
+    const msgs = buildMessages(config, 'Arrays', [], blueprint);
+    expect(msgs[0].content).not.toContain('buggy_starter_code');
+    expect(msgs[1].content).not.toContain('bug_nature');
+    expect(msgs[1].content).not.toContain('MUST contain');
+  });
+
+  it('debugging ideation asks for bug_nature drawn from the taxonomy', () => {
+    const msgs = buildIdeationMessages(dbgConfig, 'Arrays', []);
+    expect(msgs[0].content).toContain('bug_nature');
+    expect(msgs[1].content).toContain('taxonomy');
   });
 });
 

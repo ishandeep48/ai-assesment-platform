@@ -146,6 +146,17 @@ ALTER TABLE assistant_messages ADD COLUMN code_generated INTEGER NOT NULL DEFAUL
 ALTER TABLE assistant_messages ADD COLUMN copied_to_editor INTEGER NOT NULL DEFAULT 0;
 `;
 
+// V5: assessment kind (additive). 'debugging' = fix a planted-bug starter,
+// 'coding' = write from scratch. Existing rows are backfilled from the stored
+// question: a non-empty starter_code means the assessment was a debugging one.
+// New rows always write the column explicitly from the config.
+const SCHEMA_V5 = `
+ALTER TABLE assessments ADD COLUMN type TEXT NOT NULL DEFAULT 'coding';
+UPDATE assessments SET type = 'debugging'
+  WHERE question_id IS NOT NULL
+    AND question_id IN (SELECT id FROM questions WHERE starter_code <> '');
+`;
+
 /**
  * Forward-only migration. Backs the DB file up before applying so a failed
  * migration can always be restored from data/app.db.bak-<ts>.
@@ -201,6 +212,15 @@ export function initDb(): void {
     }
     db.exec(SCHEMA_V4);
     db.prepare('UPDATE schema_version SET version = 4').run();
+  }
+
+  if (version < 5) {
+    if (existed && fs.statSync(DB_PATH).size > 0) {
+      const bak = `${DB_PATH}.bak-${Date.now()}`;
+      fs.copyFileSync(DB_PATH, bak);
+    }
+    db.exec(SCHEMA_V5);
+    db.prepare('UPDATE schema_version SET version = 5').run();
   }
 
   // Boot-time sweep: remove stale run directories from interrupted sessions.

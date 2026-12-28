@@ -16,6 +16,18 @@ export type AssessmentStatus = (typeof ASSESSMENT_STATUSES)[number];
 export type Difficulty = 'Easy' | 'Medium' | 'Hard';
 
 /**
+ * What kind of challenge an assessment poses:
+ * - 'debugging' — the candidate is given a compilable starter with a planted
+ *   logical bug and must find and fix it (the classic debugging assessment).
+ * - 'coding'    — the candidate gets a clean statement and an EMPTY editor and
+ *   writes the solution from scratch with the AI assistant's help.
+ * The type is chosen once, at generation time, and stored on the assessment;
+ * it drives question generation, the editor's initial state, the hints, the
+ * assistant contract and the report wording.
+ */
+export type AssessmentType = 'debugging' | 'coding';
+
+/**
  * The candidate-facing assistant contract for one assessment:
  * - 'reference'     — read-only C++ reference (answers syntax/concepts, never
  *                     helps reason toward the bug or writes the fix).
@@ -58,6 +70,8 @@ export const EDGE_CATEGORIES: TestCategory[] = [
 ];
 
 export interface AssessmentConfig {
+  /** Which kind of challenge this assessment is (see AssessmentType). */
+  type: AssessmentType;
   difficulty: Difficulty;
   language: 'cpp17';
   /** Topic name from the topic bank, or 'mixed' for a random topic. */
@@ -83,6 +97,8 @@ export interface AssessmentConfig {
 }
 
 export const DEFAULT_CONFIG: AssessmentConfig = {
+  // Coding is the default challenge kind; Debugging is the explicit alternative.
+  type: 'coding',
   difficulty: 'Medium',
   language: 'cpp17',
   topic: 'mixed',
@@ -194,6 +210,8 @@ export interface ScoreResult {
 export interface AssessmentSummary {
   id: string;
   status: AssessmentStatus;
+  /** The assessment kind (drives the type column in lists/history). */
+  type: AssessmentType;
   title: string | null;
   difficulty: Difficulty;
   topic: string;

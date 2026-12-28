@@ -23,6 +23,7 @@ import {
 import { api, fmtTime, fmtTokens, type AssistantMessage } from '../api';
 import type { AssessmentView, AssistantTokenUsage } from '@shared/types';
 import { ConfirmDialog, ErrorNote, TestStrip } from '../App';
+import { TYPE_LABEL, TYPE_PILL } from './Dashboard';
 
 // ---------- lightweight, safe C++ highlighting for assistant code blocks ----------
 // Rendered as React spans (no innerHTML), so assistant output can never inject markup.
@@ -799,6 +800,9 @@ export default function Workbench() {
         <div className="pane-scroll">
           <h2 className="problem-title">{q.title}</h2>
           <div className="problem-meta">
+            <span className={TYPE_PILL[view.config.type] ?? 'pill'}>
+              {TYPE_LABEL[view.config.type] ?? view.config.type}
+            </span>
             <span className="pill pill-accent">{q.difficulty}</span>
             <span className="pill">{q.topic}</span>
             <span className="pill" title="Hidden tests are sealed until you submit">
@@ -1295,7 +1299,11 @@ export default function Workbench() {
       <ConfirmDialog
         open={confirm === 'reset'}
         title="Reset the editor?"
-        body="Your current edits will be discarded and the editor restored to the question's original starting state (empty for new problems). The change is recorded in your work history."
+        body={
+          view.config.type === 'debugging'
+            ? "Your current edits will be discarded and the editor restored to the question's original buggy starter. The change is recorded in your work history."
+            : "Your current edits will be discarded and the editor restored to the question's original starting state (empty). The change is recorded in your work history."
+        }
         confirmLabel="Reset"
         danger
         onConfirm={doReset}

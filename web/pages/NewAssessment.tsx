@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../api';
 import { DEFAULT_CONFIG } from '@shared/types';
-import type { AssessmentConfig, AssistantMode, Difficulty } from '@shared/types';
+import type { AssessmentConfig, AssessmentType, AssistantMode, Difficulty } from '@shared/types';
 import { ErrorNote } from '../App';
 
 /**
@@ -124,6 +124,29 @@ export default function NewAssessment() {
 
           <div className="form-grid">
             <div className="field">
+              <span className="field-label" id="type-label">
+                Assessment type
+              </span>
+              <div className="segmented" role="group" aria-labelledby="type-label">
+                {(['debugging', 'coding'] as AssessmentType[]).map((t) => (
+                  <button
+                    key={t}
+                    type="button"
+                    aria-pressed={config.type === t}
+                    onClick={() => set('type', t)}
+                  >
+                    {t === 'debugging' ? 'Debugging' : 'Coding'}
+                  </button>
+                ))}
+              </div>
+              <span className="hint">
+                {config.type === 'debugging'
+                  ? 'You get a compilable starter program with a planted logical bug — find and fix it. The bug is not revealed until after you submit.'
+                  : 'You get a clean problem statement and an EMPTY editor — write the solution from scratch, with the AI assistant’s help if enabled.'}
+              </span>
+            </div>
+
+            <div className="field">
               <span className="field-label" id="difficulty-label">
                 Difficulty
               </span>
@@ -140,11 +163,17 @@ export default function NewAssessment() {
                 ))}
               </div>
               <span className="hint">
-                {config.difficulty === 'Easy'
-                  ? 'One small logical bug in straightforward code.'
-                  : config.difficulty === 'Medium'
-                    ? 'Interacting bugs in intermediate techniques (hash maps, two pointers, recursion…).'
-                    : 'Subtle bugs in non-trivial code (graphs, DP, complex state).'}
+                {config.type === 'debugging'
+                  ? config.difficulty === 'Easy'
+                    ? 'One small logical bug in straightforward code.'
+                    : config.difficulty === 'Medium'
+                      ? 'Interacting bugs in intermediate techniques (hash maps, two pointers, recursion…).'
+                      : 'Subtle bugs in non-trivial code (graphs, DP, complex state).'
+                  : config.difficulty === 'Easy'
+                    ? 'A straightforward single-technique problem solvable in ~15-30 lines.'
+                    : config.difficulty === 'Medium'
+                      ? 'An intermediate technique problem (hash maps, two pointers, binary search…).'
+                      : 'A non-trivial problem (graphs, trees, DP, complex state).'}
               </span>
             </div>
 

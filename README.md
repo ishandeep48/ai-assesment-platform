@@ -1,23 +1,29 @@
-# AI-Assisted Coding Assessment Platform
+# AI-Assisted Assessment Platform
 
 ![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)
 ![Node.js ≥ 22.13](https://img.shields.io/badge/Node.js-%E2%89%A522.13-339933)
 ![TypeScript](https://img.shields.io/badge/TypeScript-5.6-3178C6)
 
-**Local-first web app for timed, AI-assisted C++17 coding assessments.** Generate a
-programming challenge with your own LLM server, write the solution from scratch in a Monaco
-editor with a guarded AI assistant at your side — under a countdown and a token budget — and
-get scored transparently by a sandboxed runner, then export a self-contained Markdown report
+**Local-first web app for timed, AI-assisted C++17 assessments.** Generate a programming
+challenge with your own LLM server — as a **debugging** task (find and fix a planted bug in a
+starter program) or a **coding** task (write the solution from scratch) — then solve it in a
+Monaco editor with a guarded AI assistant at your side, under a countdown and a token budget,
+and get scored transparently by a sandboxed runner. Export a self-contained Markdown report
 with an evaluator prompt for a deeper ChatGPT review.
 
 Everything runs on your machine: **no cloud, no accounts, no telemetry, no CDN.**
 
 ## Highlights
 
+- **Two assessment types** — pick **Debugging** (a compilable starter with a planted logical
+  bug; find and fix it) or **Coding** (a clean statement; write from scratch). The type drives
+  generation, the editor's initial state, the hints and the report wording, and shows as a
+  column in the dashboard and question history.
 - **Three-stage question generation** — your LLM designs a concept, generates a strict-JSON
-  challenge (statement, tests, reference solution — no starter code, no planted bug), and the
-  platform validates it in the sandbox before you ever see it. Works with any OpenAI- or
-  Anthropic-compatible server, plus an offline `stub` provider for testing.
+  challenge (statement, tests, reference solution — plus a buggy starter and planted bug for
+  the debugging type), and the platform validates it in the sandbox before you ever see it.
+  Works with any OpenAI- or Anthropic-compatible server, plus an offline `stub` provider for
+  testing.
 - **Sealed hidden tests** — hidden tests, the reference solution and scoring internals never
   reach the browser (or the AI assistant) before submission.
 - **Sandboxed execution** — Docker → bubblewrap → opt-in insecure fallback, auto-detected and
@@ -33,9 +39,9 @@ Everything runs on your machine: **no cloud, no accounts, no telemetry, no CDN.*
   evolution with diffs, scoring breakdown, collaboration analysis, reference solution +
   explanation, and an evaluator system prompt. Download it or copy it to your clipboard in
   one click (Windows and Linux).
-- **History & analytics** — a filterable question archive and a server-side performance
-  dashboard: completion rate, streaks, score trends, per-difficulty and per-topic
-  breakdowns — all charts hand-rolled SVG & CSS.
+- **History & analytics** — a filterable question archive (with a type filter) and a
+  server-side performance dashboard: completion rate, streaks, score trends, per-difficulty
+  and per-topic breakdowns — all charts hand-rolled SVG & CSS.
 - **Refined UI** — a dark-first workstation aesthetic (Linear / Vercel / Raycast inspired)
   with a polished light theme, WCAG AA contrast in both themes, self-hosted Inter +
   JetBrains Mono, and motion that honours `prefers-reduced-motion`.

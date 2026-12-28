@@ -236,4 +236,25 @@ describe('stub fixtures', () => {
     expect(raw.hidden_test_cases.some((t) => t.category === 'large')).toBe(true);
     expect(raw.intended_approach).toContain('greater than zero');
   });
+
+  it('debugging fixtures carry a buggy starter + explanations; coding fixtures are clean', () => {
+    for (const d of ['Easy', 'Medium', 'Hard'] as const) {
+      const dbg = stubQuestion(d, 'debugging');
+      expect(dbg.buggy_starter_code).toContain('int main');
+      expect(dbg.bug_explanations!.length).toBeGreaterThan(0);
+      expect(dbg.problem_statement).toMatch(/starter code is buggy/i);
+      // still validates against the schema (buggy fields are optional there)
+      const parsed = generatedQuestionSchema.parse(dbg);
+      expect(parsed.buggy_starter_code).toBeDefined();
+      expect(parsed.reference_solution).toContain('int main');
+
+      const cod = stubQuestion(d, 'coding');
+      expect(cod.buggy_starter_code).toBeUndefined();
+      expect(cod.bug_explanations).toBeUndefined();
+      expect(cod.problem_statement).not.toMatch(/starter code is buggy/i);
+      // the two types share the same base problem
+      expect(cod.title).toBe(dbg.title);
+      expect(cod.reference_solution).toBe(dbg.reference_solution);
+    }
+  });
 });

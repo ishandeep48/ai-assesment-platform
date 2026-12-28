@@ -101,13 +101,16 @@ export async function generateQuestion(
 
   // ---- stub: deterministic fixture, still walks the stage states ----
   if (settings.provider === 'stub') {
-    const raw = stubQuestion(config.difficulty);
+    const raw = stubQuestion(config.difficulty, config.type);
     report({ phase: 'ideation', ideation: 'running' });
     const blueprint: QuestionBlueprint = {
       title: raw.title,
       topic,
       problem_idea: 'offline stub fixture',
       intended_approach: 'stub',
+      ...(config.type === 'debugging'
+        ? { bug_nature: raw.bug_explanations?.[0]?.description ?? 'a logical bug' }
+        : {}),
       difficulty: config.difficulty,
     };
     report({ phase: 'generating', ideation: 'done', generating: 'running' });
@@ -152,7 +155,12 @@ export async function generateQuestion(
       continue;
     }
     try {
-      blueprint = blueprintSchema.parse(JSON.parse(extractJson(text))) as QuestionBlueprint;
+      const parsed = blueprintSchema.parse(JSON.parse(extractJson(text)));
+      // Debugging blueprints must name the planted bug; coding ones must not need it.
+      if (config.type === 'debugging' && !parsed.bug_nature) {
+        throw new Error('debugging blueprints must describe the bug in "bug_nature"');
+      }
+      blueprint = parsed;
     } catch (e) {
       details.push(`ideation attempt ${i}: invalid blueprint — ${schemaIssue(e, text)}`);
       if (i === IDEATION_ATTEMPTS) break;

@@ -10,11 +10,11 @@ import {
 } from './assessments.js';
 import { getAssistantStats, getAssistantTranscript } from './assistant.js';
 import { getSandboxStatus } from './sandbox/index.js';
-import type { AssessmentConfig, ScoreResult, VisibleTestResult } from '../shared/types.js';
+import type { AssessmentConfig, AssessmentType, ScoreResult, VisibleTestResult } from '../shared/types.js';
 import { SCORING_FORMULA_TEXT } from '../shared/scoring.js';
 
 const EVALUATOR_SYSTEM_PROMPT = `You are a strict but constructive technical interviewer and AI-assisted coding assessment evaluator.
-A candidate has just completed a timed C++17 programming assessment in which they could collaborate with an AI coding assistant under time, token and request-count constraints. This report contains everything you need: the original problem, the candidate's initial approach, the complete AI conversation with per-message token usage, the candidate's timestamped work history (code snapshots and diffs), copy-to-editor insertions, the visible-test execution history, the final submitted code, aggregate hidden-test results, and an objective score breakdown.
+A candidate has just completed a timed C++17 programming assessment in which they could collaborate with an AI coding assistant under time, token and request-count constraints. The assessment is one of two kinds — 'debugging' (the candidate was given a compilable starter program containing a planted logical bug and had to find and fix it) or 'coding' (the candidate was given a clean statement and an empty editor and had to write the solution from scratch); the metadata reports which kind this was, and you should judge the work accordingly. This report contains everything you need: the original problem, the candidate's initial approach, the complete AI conversation with per-message token usage, the candidate's timestamped work history (code snapshots and diffs), copy-to-editor insertions, the visible-test execution history, the final submitted code, aggregate hidden-test results, and an objective score breakdown.
 
 Your task:
 1. Evaluate the candidate's WHOLE process, not only the final outcome: problem understanding, instruction quality, how they guided the AI, how they validated what came back, and the iteration history between snapshots.
@@ -72,6 +72,7 @@ export function buildReportMarkdown(assessmentId: string): string {
   const row = getAssessmentRow(assessmentId);
   if (!row) throw new Error('Assessment not found');
   const config = JSON.parse(row.config_json) as AssessmentConfig;
+  const type: AssessmentType = row.type === 'debugging' ? 'debugging' : 'coding';
   const q = row.question_id ? getQuestionRow(row.question_id) : undefined;
   if (!q) throw new Error('Question missing for report');
 
@@ -121,6 +122,13 @@ export function buildReportMarkdown(assessmentId: string): string {
   push('## 2. Assessment Metadata');
   push();
   push(`- **Date:** ${fmtTs(row.created_at)}`);
+  push(
+    `- **Assessment type:** ${
+      type === 'debugging'
+        ? 'Debugging — fix a planted-bug starter'
+        : 'Coding — write the solution from scratch'
+    }`,
+  );
   push(`- **Duration allowed:** ${config.durationMin} minutes`);
   if (row.time_used_s != null) push(`- **Time used:** ${Math.round(row.time_used_s)}s`);
   push(`- **Difficulty:** ${config.difficulty}`);
@@ -169,7 +177,7 @@ export function buildReportMarkdown(assessmentId: string): string {
   push('Full configuration:');
   push();
   push('```json');
-  push(JSON.stringify(config, null, 2));
+  push(JSON.stringify({ ...config, type }, null, 2));
   push('```');
   push();
 
@@ -231,8 +239,8 @@ export function buildReportMarkdown(assessmentId: string): string {
   const startSnap = snapshots.find((s) => s.trigger === 'start') ?? snapshots[0];
   if (startSnap) {
     push(
-      startSnap.code.trim()
-        ? `**Initial editor state** (snapshot "${startSnap.trigger}" at ${fmtTs(startSnap.ts)}):`
+      type === 'debugging'
+        ? `**Initial editor state** (snapshot "${startSnap.trigger}" at ${fmtTs(startSnap.ts)}): the editor started with a BUGGY STARTER program — a compilable C++17 program containing a planted logical bug. The candidate's task was to find and fix that bug.`
         : `**Initial editor state** (snapshot "${startSnap.trigger}" at ${fmtTs(startSnap.ts)}): the editor started EMPTY — the candidate wrote the solution from scratch.`,
     );
     push();
@@ -621,8 +629,8 @@ export function buildReportMarkdown(assessmentId: string): string {
   push();
   const explanations = JSON.parse(q.bug_explanations_json) as { description: string; fix: string }[];
   if (explanations.length > 0) {
-    // Legacy pre-transformation questions carry planted-defect explanations.
-    push('_This question was generated with a buggy starter and planted defects:_');
+    // Debugging-type questions carry the planted-defect explanations (revealed here, post-assessment).
+    push('_This is a DEBUGGING question — it was generated with a buggy starter and planted defect(s):_');
     push();
     for (const [i, e] of explanations.entries()) {
       push(`${i + 1}. ${e.description}`);
@@ -630,7 +638,7 @@ export function buildReportMarkdown(assessmentId: string): string {
     }
   } else {
     push(
-      '_This is a from-scratch problem — there is no starter code and no planted defect. The intended approach above is the reference algorithm; the candidate’s submitted code is compared against it in section 10._',
+      '_This is a CODING question — there is no starter code and no planted defect. The intended approach above is the reference algorithm; the candidate’s submitted code is compared against it in section 10._',
     );
   }
   push();

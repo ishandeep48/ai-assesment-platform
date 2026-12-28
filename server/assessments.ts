@@ -13,6 +13,7 @@ import type {
   AssessmentConfig,
   AssessmentStatus,
   AssessmentSummary,
+  AssessmentType,
   AssessmentView,
   AiBudgetView,
   Difficulty,
@@ -56,6 +57,8 @@ function parseGenerationProgress(json: string): GenerationProgress | null {
 export interface AssessmentRow {
   id: string;
   status: AssessmentStatus;
+  /** Assessment kind (debugging | coding); the source of truth for config.type. */
+  type: AssessmentType;
   config_json: string;
   created_at: number;
   started_at: number | null;
@@ -124,6 +127,17 @@ export function getAssessmentRow(id: string): AssessmentRow | undefined {
   return queryOne<AssessmentRow>('SELECT * FROM assessments WHERE id = ?', id);
 }
 
+/**
+ * Parse the persisted config with the `type` COLUMN as the source of truth.
+ * Rows created before the type column existed lack `type` in config_json, so
+ * the backfilled column value wins; for newer rows the two already agree.
+ */
+function loadConfig(row: { config_json: string; type: string }): AssessmentConfig {
+  const config = JSON.parse(row.config_json) as AssessmentConfig;
+  if (row.type === 'debugging' || row.type === 'coding') config.type = row.type;
+  return config;
+}
+
 export function getQuestionRow(id: string): QuestionRow | undefined {
   return queryOne<QuestionRow>('SELECT * FROM questions WHERE id = ?', id);
 }
@@ -173,9 +187,9 @@ export function createAssessment(configInput: unknown): string {
   const db = getDb();
   const id = newId();
   db.prepare(
-    `INSERT INTO assessments (id, status, config_json, created_at, status_history_json, attempts_used)
-     VALUES (?, 'IDLE', ?, ?, '[]', 0)`,
-  ).run(id, JSON.stringify(config), Date.now());
+    `INSERT INTO assessments (id, status, config_json, type, created_at, status_history_json, attempts_used)
+     VALUES (?, 'IDLE', ?, ?, ?, '[]', 0)`,
+  ).run(id, JSON.stringify(config), config.type, Date.now());
   logEvent(id, 'assessment_started', { config });
   setStatus(id, 'GENERATING_QUESTION');
   // Fire-and-forget; errors are recorded on the row and surfaced in the UI.
@@ -191,7 +205,7 @@ const activeGenerations = new Map<string, AbortController>();
 async function runGeneration(assessmentId: string): Promise<void> {
   const row = getAssessmentRow(assessmentId);
   if (!row) return;
-  const config = JSON.parse(row.config_json) as AssessmentConfig;
+  const config = loadConfig(row);
   const controller = new AbortController();
   activeGenerations.set(assessmentId, controller);
 
@@ -225,7 +239,7 @@ async function runGeneration(assessmentId: string): Promise<void> {
       config,
       recent.map((r) => r.title),
       async (raw) => {
-        const v = await validateGeneratedQuestion(assessmentId, raw);
+        const v = await validateGeneratedQuestion(assessmentId, raw, config.type);
         questionId = v.questionId;
       },
       report,
@@ -706,7 +720,7 @@ export function requestHint(id: string): HintRecord {
   const row = getAssessmentRow(id);
   if (!row) throw new Error('Assessment not found');
   if (getStatus(id) !== 'IN_PROGRESS') throw new Error('Hints are only available while in progress');
-  const config = JSON.parse(row.config_json) as AssessmentConfig;
+  const config = loadConfig(row);
   if (!config.hintsEnabled) throw new Error('Hints are disabled for this assessment');
   const q = getQuestionRow(row.question_id!);
   if (!q) throw new Error('Question missing');
@@ -715,25 +729,42 @@ export function requestHint(id: string): HintRecord {
   const index = hintEvents.length;
   if (index >= 3) throw new Error('All hints have been revealed');
 
-  // Approach hints (no planted bug to trace): progressive nudges derived from
-  // the question's intended approach — understand the problem, outline the
-  // approach, then the key insight.
-  const approach = q.intended_approach.trim();
-  const sentences = approach.split(/(?<=[.!?])\s+/).filter(Boolean);
   let text: string;
-  if (index === 0) {
-    text =
-      `This challenge is about ${q.topic.toLowerCase()}. Before coding, restate the problem in your own ` +
-      'words: what exactly does the program read, what must it print, and which edge cases (empty input, ' +
-      'a single element, duplicates, boundaries, negatives) should your solution handle?';
-  } else if (index === 1) {
-    const outline =
-      sentences.length > 1
-        ? sentences.slice(0, Math.ceil(sentences.length / 2)).join(' ')
-        : approach;
-    text = `Approach outline: ${outline}`;
+  if (config.type === 'debugging') {
+    // Debugging hints: progressively narrow onto the planted bug. The starter
+    // compiles and runs, so the defect is logical; the later hints draw on the
+    // (post-assessment) bug explanations — opt-in, and each costs score.
+    const explanations = JSON.parse(q.bug_explanations_json) as { description: string; fix: string }[];
+    if (index === 0) {
+      text = `This challenge is about ${q.topic.toLowerCase()}. The program compiles and runs, so the defect is a logical one. Trace one failing visible test by hand, line by line, and compare what your code does with what the problem statement says it should do.`;
+    } else if (index === 1) {
+      text = explanations
+        .slice(0, 2)
+        .map((e, i) => `Direction ${i + 1}: ${e.description}`)
+        .join('\n');
+    } else {
+      text = explanations.map((e) => `Fix: ${e.fix}`).join('\n');
+    }
   } else {
-    text = `Key insight — the intended approach: ${approach}`;
+    // Coding hints (no planted bug to trace): progressive nudges derived from
+    // the question's intended approach — understand the problem, outline the
+    // approach, then the key insight.
+    const approach = q.intended_approach.trim();
+    const sentences = approach.split(/(?<=[.!?])\s+/).filter(Boolean);
+    if (index === 0) {
+      text =
+        `This challenge is about ${q.topic.toLowerCase()}. Before coding, restate the problem in your own ` +
+        'words: what exactly does the program read, what must it print, and which edge cases (empty input, ' +
+        'a single element, duplicates, boundaries, negatives) should your solution handle?';
+    } else if (index === 1) {
+      const outline =
+        sentences.length > 1
+          ? sentences.slice(0, Math.ceil(sentences.length / 2)).join(' ')
+          : approach;
+      text = `Approach outline: ${outline}`;
+    } else {
+      text = `Key insight — the intended approach: ${approach}`;
+    }
   }
 
   logEvent(id, 'hint_requested', { index: index + 1, text });
@@ -788,7 +819,7 @@ export function startTimer(intervalMs = 1000): NodeJS.Timeout {
 
 export function listAssessments(): AssessmentSummary[] {
   const rows = queryAll<Record<string, unknown>>(
-    `SELECT a.id, a.status, a.created_at, a.started_at, a.deadline_at, a.submitted_at, a.time_used_s,
+    `SELECT a.id, a.status, a.type, a.created_at, a.started_at, a.deadline_at, a.submitted_at, a.time_used_s,
             a.score, a.attempts_used, a.config_json, q.title, q.topic, q.difficulty
      FROM assessments a LEFT JOIN questions q ON q.id = a.question_id
      ORDER BY a.created_at DESC`,
@@ -798,6 +829,7 @@ export function listAssessments(): AssessmentSummary[] {
     return {
       id: r.id as string,
       status: r.status as AssessmentStatus,
+      type: (r.type as AssessmentType) ?? config.type ?? 'coding',
       title: (r.title as string) ?? null,
       difficulty: (r.difficulty as Difficulty) ?? config.difficulty,
       topic: (r.topic as string) ?? config.topic,
@@ -829,7 +861,7 @@ export function getActiveAssessmentId(): string | null {
 export function getAssessmentView(id: string): AssessmentView {
   const row = getAssessmentRow(id);
   if (!row) throw new Error('Assessment not found');
-  const config = JSON.parse(row.config_json) as AssessmentConfig;
+  const config = loadConfig(row);
   const st = getStatus(id);
   const q = row.question_id ? getQuestionRow(row.question_id) : undefined;
   const now = Date.now();

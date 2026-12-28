@@ -18,11 +18,12 @@ export const generatedTestCaseSchema = z.object({
 });
 
 /**
- * Strict schema for the question JSON produced by the LLM — a CLEAN programming
- * challenge: statement, tests and the reference solution. There is no starter
- * code and no planted bug: the candidate writes the solution from scratch with
- * the AI assistant's help. Field names mirror the spec; snake_case is what we
- * ask the model for.
+ * Strict schema for the question JSON produced by the LLM. The base shape is a
+ * CLEAN programming challenge: statement, tests and the reference solution.
+ * For `type: 'debugging'` the model must ALSO return `buggy_starter_code` and
+ * `bug_explanations` (enforced in code, since zod cannot branch on the config
+ * type here); for `type: 'coding'` those fields are absent. Field names mirror
+ * the spec; snake_case is what we ask the model for.
  */
 export const generatedQuestionSchema = z.object({
   title: z.string().min(3),
@@ -39,6 +40,12 @@ export const generatedQuestionSchema = z.object({
   topic: z.string().min(2),
   expected_time_complexity: z.string().min(2),
   expected_space_complexity: z.string().min(2),
+  // Present only for debugging-type questions; required + non-empty for them,
+  // ignored for coding-type. Validated in validateGeneratedQuestion().
+  buggy_starter_code: z.string().optional(),
+  bug_explanations: z
+    .array(z.object({ description: z.string().min(5), fix: z.string().min(5) }))
+    .optional(),
 });
 
 export type GeneratedQuestionRaw = z.infer<typeof generatedQuestionSchema>;
@@ -53,11 +60,15 @@ export const blueprintSchema = z.object({
   problem_idea: z.string().min(20),
   intended_approach: z.string().min(10),
   difficulty: z.enum(['Easy', 'Medium', 'Hard']),
+  // Debugging-type blueprints also name the logical bug the starter will carry
+  // (enforced in code for type:'debugging'; absent for coding).
+  bug_nature: z.string().min(10).optional(),
 });
 
 export type QuestionBlueprint = z.infer<typeof blueprintSchema>;
 
 export const assessmentConfigSchema = z.object({
+  type: z.enum(['debugging', 'coding']).default(DEFAULT_CONFIG.type),
   difficulty: z.enum(['Easy', 'Medium', 'Hard']).default(DEFAULT_CONFIG.difficulty),
   language: z.literal('cpp17').default('cpp17'),
   topic: z.string().min(1).default(DEFAULT_CONFIG.topic),

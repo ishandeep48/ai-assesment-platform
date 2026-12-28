@@ -1,5 +1,21 @@
 # system_prompts.md — Handoff context for AI sessions working in this repo
 
+> **PHASE 3 (2026-12-28): merged into the debugging platform + first-class assessment TYPE.** This
+> folder (`../debugging-assessment-platform`, the git repo with the `origin` remote) is now the one
+> unified platform. The two sibling repos were ~90% identical, so the coding platform's tree was
+> merged in wholesale (first commit here), and an **assessment type** was added on top:
+> `type: 'debugging' | 'coding'` on `AssessmentConfig` plus a dedicated `assessments.type` DB column
+> (additive migration **V5**, backfilled from each stored question's starter — non-empty starter ⇒
+> debugging). The New-assessment form now offers **Debugging** (a compilable starter with a planted
+> logical bug is seeded into the editor; bug-tracing hints; the bug + fix are revealed in the report)
+> or **Coding** (clean statement, EMPTY editor, approach hints). Type drives generation (per-type
+> system/ideation prompts, per-type stub fixtures, and starter validation for debugging), the
+> editor's initial state, the hints, the assistant's situation framing, and the report wording; the
+> Dashboard and Question History show a **Type** column (history also filters by it). Default type
+> is `coding` — flip `DEFAULT_CONFIG.type` in `shared/types.ts` to change it. Gates after phase 3:
+> typecheck, 181 vitest, build, 38 Playwright e2e — all green. The notes below describe the coding
+> platform's history; where they conflict with this addendum + the code, this addendum wins.
+
 > **STATUS (2026-12-28): sync DONE, transformation DONE.** The folder was synced
 > byte-identical from the reference (`../debugging-assessment-platform` @ `978a708`) and all
 > gates were green at sync (typecheck, 142 vitest, 36 e2e). The section-5 transformation has

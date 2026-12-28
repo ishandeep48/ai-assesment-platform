@@ -318,11 +318,12 @@ export default function Landing() {
               yours to write.
             </h1>
             <p className="lp-lede" data-rise="2">
-              AI-Assisted Coding Assessment Platform generates timed C++17 challenges on your own
-              machine — sandboxed execution, sealed hidden tests — and puts a guarded AI assistant
-              at your side: it helps you understand and build, inside a token budget, but the
-              solution is always yours to write. Every run is graded in a transparent Markdown
-              report.
+              This local-first platform generates timed C++17 challenges on your own machine — as
+              DEBUGGING tasks (find and fix a planted bug in a starter program) or CODING tasks
+              (write the solution from scratch) — with sandboxed execution, sealed hidden tests, and
+              a guarded AI assistant at your side: it helps you understand and build, inside a token
+              budget, but the solution is always yours to write. Every run is graded in a
+              transparent Markdown report.
             </p>
             <div className="lp-hero-cta" data-rise="3">
               <Link to="/app" className="btn btn-primary lp-btn lp-btn-lg">
@@ -471,9 +472,9 @@ export default function Landing() {
         <section className="lp-cta-section">
           <div className="lp-glow lp-glow-c" aria-hidden="true" />
           <div className="lp-cta glass lp-reveal">
-            <h2 className="lp-h2">Ready to find a bug?</h2>
+            <h2 className="lp-h2">Ready to begin?</h2>
             <p className="lp-section-sub">
-              Generate your first challenge, or open the dashboard and pick one up.
+              Generate a debugging or coding challenge, or open the dashboard and pick one up.
             </p>
             <div className="lp-hero-cta">
               <Link to="/app/new" className="btn btn-primary lp-btn lp-btn-lg">
