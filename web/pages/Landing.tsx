@@ -16,7 +16,6 @@ import {
   ShieldCheck,
   Timer,
 } from 'lucide-react';
-import { ThemeToggle } from '../chrome';
 
 /**
  * The public landing page ("/"). Persuade-mode surface: one dominant idea in
@@ -279,32 +278,13 @@ export default function Landing() {
 
   return (
     <div className="lp" ref={rootRef}>
-      {/* ------------------------------- navbar ------------------------------- */}
-      <header className="lp-nav">
-        <div className="lp-nav-inner">
-          <a className="brand lp-nav-brand" href="#top" aria-label="AI-Assisted Assessment Platform — top">
-            <span className="brand-mark" aria-hidden="true">
-              <Code size={16} strokeWidth={2.2} />
-            </span>
-            <span className="brand-text">
-              AI-Assisted<span className="brand-sub">Assessment</span>
-            </span>
-          </a>
-          <nav className="lp-nav-links" aria-label="Landing sections">
-            <a href="#loop">The loop</a>
-            <a href="#assistant">Assistant</a>
-            <a href="#report">Report</a>
-            <a href="#local">Local-first</a>
-          </nav>
-          <div className="lp-nav-actions">
-            <ThemeToggle />
-            <Link to="/app" className="btn btn-primary lp-btn">
-              Open app
-              <ArrowRight size={14} aria-hidden="true" />
-            </Link>
-          </div>
-        </div>
-      </header>
+      {/* ---------- floating open-app CTA (the landing has no navbar) ---------- */}
+      <div className="lp-floating-cta">
+        <Link to="/app" className="btn btn-primary lp-btn">
+          Open app
+          <ArrowRight size={14} aria-hidden="true" />
+        </Link>
+      </div>
 
       <main id="main-content">
         {/* -------------------------------- hero -------------------------------- */}

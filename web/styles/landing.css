@@ -17,6 +17,19 @@
   --glow-green: rgba(30, 158, 106, 0.09);
 }
 
+/* Floating open-app CTA — the landing has no navbar; this lone sticky
+   button sits top-right with a slight border so it reads as a chip. */
+.lp-floating-cta {
+  position: fixed;
+  top: var(--space-4);
+  right: var(--space-6);
+  z-index: 70;
+}
+.lp-floating-cta .btn {
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  box-shadow: var(--shadow-overlay);
+}
+
 @media (prefers-reduced-motion: no-preference) {
   html {
     scroll-behavior: smooth;
