@@ -19,16 +19,14 @@
   --ink-2: #a2abba;         /* secondary text (7.2:1 on --surface) */
   --ink-3: #6e7787;         /* tertiary / placeholder */
 
-  /* ---- accent: electric violet, used sparingly ---- */
-  --accent: #8b7cff;
-  --accent-strong: #a295ff; /* hover */
-  --accent-ink: #0b0d10;    /* text on accent fill (5.8:1) */
-  --accent-soft: rgba(139, 124, 255, 0.14);
-  --accent-line: rgba(139, 124, 255, 0.45);
-  --accent-glow: 0 0 0 1px rgba(139, 124, 255, 0.25), 0 0 18px rgba(139, 124, 255, 0.12);
-  /* companion hue for gradients/glows — stays inside the violet→blue family */
-  --accent-2: #5a9cff;
-  --grad-accent: linear-gradient(135deg, var(--accent), var(--accent-2));
+  /* ---- accent: warm amber/ochre — the workstation's signal colour ---- */
+  --accent: #d49b4b;
+  --accent-strong: #e3b268; /* hover */
+  --accent-ink: #0b0d10;    /* text on accent fill (7.9:1) */
+  --accent-soft: rgba(212, 155, 75, 0.14);
+  --accent-line: rgba(212, 155, 75, 0.4);
+  /* same-hue tonal companion for the sparkline — amber, never a second hue */
+  --accent-2: #e3b268;
 
   /* ---- semantic ---- */
   --ok: #40c98a;
@@ -111,13 +109,12 @@
   --ink-2: #565e6c;
   --ink-3: #8b93a1;
 
-  --accent: #6c5ce7;
-  --accent-strong: #5a4bd1;
-  --accent-ink: #ffffff;
-  --accent-soft: rgba(108, 92, 231, 0.1);
-  --accent-line: rgba(108, 92, 231, 0.4);
-  --accent-glow: 0 0 0 1px rgba(108, 92, 231, 0.22);
-  --accent-2: #2563eb; /* white-on-it ≈ 5.2:1 — keeps gradient fills AA-safe */
+  --accent: #965814;
+  --accent-strong: #78440c;
+  --accent-ink: #ffffff; /* white on accent ≈ 5.7:1 */
+  --accent-soft: rgba(150, 88, 20, 0.1);
+  --accent-line: rgba(150, 88, 20, 0.4);
+  --accent-2: #b06a1c; /* same-hue tonal companion for the sparkline */
 
   --ok: #1e9e6a;
   --ok-soft: rgba(30, 158, 106, 0.12);

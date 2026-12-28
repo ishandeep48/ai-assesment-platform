@@ -289,8 +289,6 @@ export default function Landing() {
       <main id="main-content">
         {/* -------------------------------- hero -------------------------------- */}
         <section className="lp-hero" id="top">
-          <div className="lp-glow lp-glow-a" aria-hidden="true" />
-          <div className="lp-glow lp-glow-b" aria-hidden="true" />
           <div className="lp-hero-inner">
             <h1 className="lp-h1" data-rise="1">
               Debug it. Write it.
@@ -452,7 +450,6 @@ export default function Landing() {
 
         {/* --------------------------------- CTA -------------------------------- */}
         <section className="lp-cta-section">
-          <div className="lp-glow lp-glow-c" aria-hidden="true" />
           <div className="lp-cta glass lp-reveal">
             <h2 className="lp-h2">Ready to begin?</h2>
             <p className="lp-section-sub">

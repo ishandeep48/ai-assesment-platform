@@ -8,13 +8,7 @@
 .lp {
   position: relative;
   min-height: 100dvh;
-  overflow-x: clip; /* safety net: ambient glows never widen the page */
-  --glow-violet: rgba(139, 124, 255, 0.2);
-  --glow-green: rgba(64, 201, 138, 0.13);
-}
-[data-theme='light'] .lp {
-  --glow-violet: rgba(108, 92, 231, 0.13);
-  --glow-green: rgba(30, 158, 106, 0.09);
+  overflow-x: clip; /* safety net: decorative layers never widen the page */
 }
 
 /* Floating open-app CTA — the landing has no navbar; this lone sticky
@@ -39,34 +33,23 @@
   scroll-margin-top: 88px; /* clear the sticky glass navbar */
 }
 
-/* ------------------------------ ambient light ----------------------------- */
+/* ------------------------- architectural atmosphere ------------------------ */
 
-.lp-glow {
+/* A quiet hairline grid replaces the old ambient glow blobs — engineering-stock
+   texture instead of SaaS aurora. It fades out before reaching the content and
+   --line keeps it subtle in both themes. */
+.lp-hero::before {
+  content: '';
   position: absolute;
-  border-radius: 50%;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, var(--line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+  background-size: 54px 54px;
+  opacity: 0.5;
+  -webkit-mask-image: radial-gradient(120% 90% at 50% 0%, #000 35%, transparent 78%);
+  mask-image: radial-gradient(120% 90% at 50% 0%, #000 35%, transparent 78%);
   pointer-events: none;
-}
-.lp-glow-a {
-  width: 620px;
-  height: 620px;
-  top: -220px;
-  left: -160px;
-  background: radial-gradient(circle, var(--glow-violet), transparent 70%);
-}
-.lp-glow-b {
-  width: 520px;
-  height: 520px;
-  top: 40px;
-  right: -180px;
-  background: radial-gradient(circle, var(--glow-green), transparent 70%);
-}
-.lp-glow-c {
-  width: 720px;
-  height: 520px;
-  left: 50%;
-  top: -140px;
-  transform: translateX(-50%);
-  background: radial-gradient(circle, var(--glow-violet), transparent 70%);
 }
 
 /* --------------------------------- navbar --------------------------------- */
@@ -625,9 +608,9 @@
   border-radius: 16px;
   padding: clamp(40px, 7vh, 72px) clamp(24px, 5vw, 64px);
   text-align: center;
-  box-shadow: var(--shadow-overlay), 0 0 90px -30px var(--glow-violet);
+  box-shadow: var(--shadow-overlay);
 }
-/* gradient hairline across the top edge — the accent family, not a hard line */
+/* crisp accent hairline across the top edge — sharp framing, no gradient */
 .lp-cta::before {
   content: '';
   position: absolute;
@@ -635,8 +618,7 @@
   left: 28px;
   right: 28px;
   height: 1px;
-  background: var(--grad-accent);
-  opacity: 0.75;
+  background: var(--accent);
 }
 .lp-cta .lp-section-sub {
   margin-left: auto;
