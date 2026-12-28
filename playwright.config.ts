@@ -33,6 +33,9 @@ export default defineConfig({
       DAP_DATA_DIR: 'data/e2e',
       // Screenshot tests intentionally reuse the same fixture questions.
       DAP_DISABLE_DEDUPE: '1',
+      // The e2e suite hammers the API far faster than any real user; keep the
+      // rate limiter from 429-ing the run. The production default is unchanged.
+      DAP_RATE_LIMIT_MAX: '100000',
     },
   },
 });

@@ -1,4 +1,6 @@
 import type { LlmSettings } from '../../shared/types.js';
+import { lookup } from 'node:dns/promises';
+import { isIP } from 'node:net';
 
 export class LlmError extends Error {
   constructor(
@@ -46,6 +48,55 @@ export function resolveBaseUrl(settings: LlmSettings, dialect: 'openai' | 'anthr
   return dialect === 'openai' ? `${base}/v1` : base;
 }
 
+/** IPs that are never a legitimate LLM host: unspecified, link-local /
+ *  cloud-metadata (169.254.0.0/16, fe80::/10), multicast, reserved, 0.0.0.0/8.
+ *  Loopback, RFC1918 private, and CGNAT (100.64/10, e.g. Tailscale) stay allowed
+ *  — a local LLM on localhost / LAN / tailnet is the primary use case. */
+function isBlockedLlmIp(ip: string): boolean {
+  if (isIP(ip) === 4) {
+    const [a, b] = ip.split('.').map(Number);
+    return a === 0 || (a === 169 && b === 254) || a >= 224;
+  }
+  if (isIP(ip) === 6) {
+    const l = ip.toLowerCase();
+    return l === '::' || /^fe[89ab]/i.test(l);
+  }
+  return false;
+}
+
+/** SSRF guard: reject non-HTTP(S) schemes and hosts resolving to link-local /
+ *  cloud-metadata / reserved addresses. Localhost / LAN / tailnet stay allowed. */
+export async function assertLlmUrlSafe(url: string): Promise<void> {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new LlmError(`Invalid LLM URL: ${url}`, 'config');
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    throw new LlmError(`Refusing LLM URL with scheme "${u.protocol}" — only http/https are allowed (SSRF guard).`, 'config');
+  }
+  const host = u.hostname.replace(/^\[|\]$/g, '');
+  let ips: string[] = [];
+  if (isIP(host)) {
+    ips = [host];
+  } else {
+    try {
+      ips = (await lookup(host, { all: true })).map((r) => r.address);
+    } catch {
+      return; // unresolvable — let fetch surface the DNS error
+    }
+  }
+  for (const ip of ips) {
+    if (isBlockedLlmIp(ip)) {
+      throw new LlmError(
+        `Refusing LLM host "${host}" (${ip}): link-local / cloud-metadata / reserved address (SSRF guard). localhost, private/LAN and tailnet addresses are allowed.`,
+        'config',
+      );
+    }
+  }
+}
+
 async function postJson(
   url: string,
   headers: Record<string, string>,
@@ -53,6 +104,7 @@ async function postJson(
   settings: LlmSettings,
   signal?: AbortSignal,
 ): Promise<{ status: number; text: string }> {
+  await assertLlmUrlSafe(url);
   // Combine the per-request timeout with an optional external cancel signal so
   // a user-initiated cancel aborts the in-flight fetch immediately.
   const timeout = AbortSignal.timeout(settings.timeoutMs);
@@ -87,6 +139,7 @@ async function getJson(
   headers: Record<string, string>,
   timeoutMs: number,
 ): Promise<{ status: number; text: string }> {
+  await assertLlmUrlSafe(url);
   let res: Response;
   try {
     res = await fetch(url, { headers, signal: AbortSignal.timeout(timeoutMs) });

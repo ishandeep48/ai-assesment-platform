@@ -148,6 +148,19 @@ Dev mode with hot reload: `npm run dev` — Vite on :5173, API proxied from :517
 > If your default Node.js is older than 22.13, use `nvm` or prepend a newer installation to
 > your `PATH`.
 
+### Run with Docker
+
+No Node.js or g++ on the host? The image bundles everything (Node 22, g++, bubblewrap):
+
+```bash
+docker compose up --build    # -> http://localhost:5177
+```
+
+Data persists in the `app-data` volume. `LLM_BASE_URL` defaults to `host.docker.internal`
+(a host-local model); a remote LLM needs its routable address — see the comments in
+`docker-compose.yml`. It is single-user, plain HTTP with no auth — read the deployment
+caveats in [`docs/SECURITY.md`](docs/SECURITY.md) before exposing it.
+
 ## Configure your LLM server
 
 Open **Settings** in the app:
@@ -174,8 +187,16 @@ explicit confirmation. LLM settings, scoring policy and theme are kept.
   (CPU / memory / time / output limits, filesystem and network restrictions).
 - Hidden tests, the reference solution and scoring internals stay server-side until
   submission.
-- API keys stay server-side; the only outbound calls are to your configured LLM endpoint.
-- Full boundaries, guarantees and limitations: [`docs/SECURITY.md`](docs/SECURITY.md).
+- API keys stay server-side; the only outbound calls are to your configured LLM endpoint,
+  which is guarded against SSRF (cloud-metadata / link-local targets refused; local, LAN
+  and tailnet LLMs allowed).
+- Defensive HTTP headers on every response (CSP locked to the self-hosted bundle, frame
+  embedding denied, `nosniff`) and `/api` rate limiting (default 2000 req / 5 min / IP,
+  configurable via `DAP_RATE_LIMIT_MAX` / `DAP_RATE_LIMIT_WINDOW_MS`).
+- Opt-in data retention (`DAP_RETENTION_DAYS`) can auto-delete old completed assessments;
+  it is off by default, so nothing is ever deleted unless you ask.
+- Full boundaries, guarantees and limitations — including caveats for exposing this beyond
+  localhost: [`docs/SECURITY.md`](docs/SECURITY.md).
 
 ## Development
 

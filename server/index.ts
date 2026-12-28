@@ -28,12 +28,13 @@ if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 13)) {
 }
 
 import express from 'express';
+import rateLimit from 'express-rate-limit';
 import path from 'node:path';
 import fs from 'node:fs';
 import { initDb, closeDb } from './db.js';
 import { seedSettingsFromEnv, getLlmSettings, updateLlmSettings, publicLlmSettings, getAppSettings, updateAppSettings } from './settings.js';
 import { probeBackends, getSandboxStatus, SandboxUnavailableError } from './sandbox/index.js';
-import { createAssessment, startAssessment, saveCode, resetCode, runVisibleTestsAsync, submitAssessment, finishAssessment, requestHint, retryGeneration, cancelGeneration, getAssessmentView, listAssessments, getActiveAssessmentId, getReport, startTimer, clearAccountData } from './assessments.js';
+import { createAssessment, startAssessment, saveCode, resetCode, runVisibleTestsAsync, submitAssessment, finishAssessment, requestHint, retryGeneration, cancelGeneration, getAssessmentView, listAssessments, getActiveAssessmentId, getReport, startTimer, clearAccountData, purgeOldAssessments } from './assessments.js';
 import { getAnalytics } from './analytics.js';
 import { callOpenAI, callAnthropic, listModels, LlmError } from './llm/providers.js';
 import { GenerationError } from './llm/index.js';
@@ -47,6 +48,44 @@ seedSettingsFromEnv();
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
+
+// --- security headers -------------------------------------------------------
+// CSP permits the self-hosted bundle + Monaco's blob: worker (the editor is
+// bundled locally, no CDN — see monaco-setup.ts). React inline styles need
+// 'unsafe-inline' for style-src; no 'unsafe-eval' is required.
+const CSP = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "script-src 'self' blob:",
+  "worker-src 'self' blob:",
+  "style-src 'self' 'unsafe-inline'",
+  "font-src 'self' data:",
+  "img-src 'self' data: blob:",
+  "connect-src 'self'",
+  "frame-ancestors 'none'",
+  "object-src 'none'",
+].join('; ');
+
+app.use((_req, res, next) => {
+  res.setHeader('Content-Security-Policy', CSP);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  next();
+});
+
+// --- rate limiting ----------------------------------------------------------
+// Generous defaults so normal use and the test suite are unaffected; tighten
+// with DAP_RATE_LIMIT_MAX / DAP_RATE_LIMIT_WINDOW_MS when hosting publicly.
+const apiLimiter = rateLimit({
+  windowMs: parseInt(process.env.DAP_RATE_LIMIT_WINDOW_MS || '', 10) || 5 * 60 * 1000,
+  limit: parseInt(process.env.DAP_RATE_LIMIT_MAX || '', 10) || 2000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many requests — please slow down.' },
+});
+app.use('/api', apiLimiter);
 
 const wrap = (fn: (req: express.Request, res: express.Response) => unknown | Promise<unknown>) =>
   async (req: express.Request, res: express.Response, next: express.NextFunction) => {
@@ -358,6 +397,22 @@ app.use(
 const PORT = parseInt(process.env.PORT || '5177', 10);
 const timer = startTimer();
 
+// Retention (opt-in via DAP_RETENTION_DAYS): purge assessments completed
+// longer than N days ago. Off by default so no data is ever deleted by surprise.
+const retentionDays = parseInt(process.env.DAP_RETENTION_DAYS || '0', 10);
+let retentionTimer: NodeJS.Timeout | undefined;
+if (retentionDays > 0) {
+  const purged = purgeOldAssessments(retentionDays);
+  if (purged > 0) console.log(`Retention: purged ${purged} assessment(s) older than ${retentionDays} day(s).`);
+  retentionTimer = setInterval(() => {
+    try {
+      purgeOldAssessments(retentionDays);
+    } catch {
+      /* non-fatal; retried on the next daily sweep */
+    }
+  }, 24 * 60 * 60 * 1000);
+}
+
 const server = app.listen(PORT, () => {
   console.log(`AI-Assisted Assessment Platform API listening on http://localhost:${PORT}`);
   void probeBackends().then((s) => {
@@ -371,6 +426,7 @@ const server = app.listen(PORT, () => {
 
 function shutdown() {
   clearInterval(timer);
+  if (retentionTimer) clearInterval(retentionTimer);
   // Force-close keep-alive connections first; a plain server.close() can hang
   // forever on them (and the fallback timer must be ref'd to guarantee exit).
   server.closeAllConnections?.();

@@ -854,6 +854,31 @@ export function getActiveAssessmentId(): string | null {
 }
 
 /**
+ * Retention: delete assessments completed longer than `retentionDays` ago.
+ * `PRAGMA foreign_keys = ON` makes the cascade drop their questions/tests/
+ * events/snapshots/runs/messages. The currently-active assessment is never
+ * purged and in-progress work is left untouched. retentionDays <= 0 disables.
+ * Returns how many were removed.
+ */
+export function purgeOldAssessments(retentionDays: number): number {
+  if (!Number.isFinite(retentionDays) || retentionDays <= 0) return 0;
+  const cutoff = Date.now() - retentionDays * 24 * 60 * 60 * 1000;
+  const activeId = getActiveAssessmentId() ?? '';
+  const victims = queryAll<{ id: string }>(
+    `SELECT id FROM assessments
+      WHERE status IN ('EVALUATED','REPORT_GENERATED')
+        AND COALESCE(evaluated_at, submitted_at, created_at) < ?
+        AND id <> ?`,
+    cutoff,
+    activeId,
+  );
+  if (victims.length === 0) return 0;
+  const del = getDb().prepare('DELETE FROM assessments WHERE id = ?');
+  for (const v of victims) del.run(v.id);
+  return victims.length;
+}
+
+/**
  * Client-safe projection. Built field-by-field on purpose: hidden test rows,
  * the reference solution, intended approach and bug explanations are NEVER
  * included before (or after) submission except through the report.

@@ -115,6 +115,50 @@ loudly in this state — the platform never pretends a question was validated.
   includes the candidate's own code and the chat history. Treat your LLM server's trust
   level accordingly.
 
+## Web hardening & deployment
+
+The server sets defensive HTTP headers on every response and rate-limits the API. These
+matter when the instance is reachable beyond a single trusted machine; they do **not** turn
+the app into a multi-user service (see the caveats below).
+
+**Security headers** (set on every response):
+
+| Header | Value | Purpose |
+| --- | --- | --- |
+| `Content-Security-Policy` | `default-src 'self'`; script/worker may also use `blob:`; style allows `'unsafe-inline'` | Locks the page to the self-hosted bundle + Monaco's local worker. No CDN, no third-party origins. `frame-ancestors 'none'` + `object-src 'none'` block framing/embedding. |
+| `X-Frame-Options` | `DENY` | Legacy clickjacking guard (belt to the CSP's `frame-ancestors`). |
+| `X-Content-Type-Options` | `nosniff` | Stops MIME-sniffing. |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` | Limits referrer leakage. |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=()` | Disables unused browser features. |
+
+**Rate limiting** — `express-rate-limit` on `/api`. Default **2000 requests / 5 min / IP**
+(generous for a single user and the automated test suite). Override with
+`DAP_RATE_LIMIT_MAX` and `DAP_RATE_LIMIT_WINDOW_MS`. Exceeding it returns `429` and a
+`RateLimit-*` header is sent on every API response.
+
+**SSRF guard on the LLM endpoint** — before any request to the configured LLM base URL the
+server resolves the host and refuses non-`http(s)` schemes plus addresses that are
+link-local / cloud-metadata (`169.254.0.0/16`, `fe80::/10`), multicast, reserved, or
+unspecified. Loopback, RFC1918 private, and CGNAT (`100.64/10`, e.g. Tailscale) stay
+**allowed** — a local / LAN / tailnet LLM is the intended deployment. This blocks the
+classic `http://169.254.169.254/` credential-theft target while keeping local models working.
+
+**Data retention (opt-in)** — set `DAP_RETENTION_DAYS=N` to automatically delete assessments
+completed more than N days ago (their questions, tests, runs, snapshots, chats and events go
+with them via foreign-key cascade). The currently-active assessment is never purged and
+in-progress work is untouched. **Off by default** — nothing is ever deleted unless you ask.
+
+### Caveats for exposing this beyond localhost
+
+- **Still single-user.** There is no authentication, no sessions, and no per-user data
+  isolation. Anyone who can reach the server can read and change every assessment, the
+  settings (including the stored LLM key), and the account-data wipe. Headers and rate
+  limiting do not fix this.
+- **HTTPS is your reverse proxy's job.** The app serves plain HTTP. Put it behind
+  Caddy / nginx / a tunnel for TLS; the headers above are sent regardless.
+- **The LLM key lives server-side** in `data/app.db`. On a shared or public host that is a
+  secret at rest on the server — a client-side (BYOK) key model would remove it entirely.
+
 ## The AI assistant (two contracts, one structural seam)
 
 The candidate-facing assistant runs under a per-assessment contract (`reference` = read-only

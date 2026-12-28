@@ -1,4 +1,8 @@
 # One-command host:  docker compose up --build   ->  http://localhost:5177
+#
+# NOTE: single-user, plain HTTP, no auth (see docs/SECURITY.md). For anything
+# beyond a trusted LAN, put it behind a TLS reverse proxy (Caddy/nginx) and read
+# the "Caveats for exposing this beyond localhost" section there.
 services:
   app:
     build: .
@@ -20,6 +24,15 @@ services:
       # The container is the isolation boundary. Auto-detect still prefers
       # bubblewrap/docker when the host permits; insecure is the guaranteed floor.
       ENABLE_INSECURE_SANDBOX: "true"
+      # --- hardening (optional) ---------------------------------------------
+      # /api rate limit (default 2000 requests / 5 min / IP). Raise for heavy
+      # single-user use; lower when the instance is reachable publicly.
+      # DAP_RATE_LIMIT_MAX: "2000"
+      # DAP_RATE_LIMIT_WINDOW_MS: "300000"
+      # Opt-in data retention: delete assessments completed N+ days ago (the
+      # cascade removes their questions/tests/runs/snapshots/chats). Uncomment
+      # to enable; omit or 0 = never delete anything.
+      # DAP_RETENTION_DAYS: "90"
     extra_hosts:
       # Makes host.docker.internal resolve on Linux too (Docker Desktop has it built in).
       - "host.docker.internal:host-gateway"
