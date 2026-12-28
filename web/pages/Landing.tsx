@@ -282,7 +282,7 @@ export default function Landing() {
       {/* ------------------------------- navbar ------------------------------- */}
       <header className="lp-nav">
         <div className="lp-nav-inner">
-          <a className="brand lp-nav-brand" href="#top" aria-label="AI-Assisted Coding Assessment Platform — top">
+          <a className="brand lp-nav-brand" href="#top" aria-label="AI-Assisted Assessment Platform — top">
             <span className="brand-mark" aria-hidden="true">
               <Bug size={16} strokeWidth={2.2} />
             </span>

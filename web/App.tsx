@@ -161,7 +161,7 @@ function TopNav() {
   return (
     <header className="topnav">
       <div className="topnav-inner">
-        <Link to="/" className="brand" aria-label="AI-Assisted Coding Assessment Platform — home">
+        <Link to="/" className="brand" aria-label="AI-Assisted Assessment Platform — home">
           <span className="brand-mark" aria-hidden="true">
             <Bug size={16} strokeWidth={2.2} />
           </span>
