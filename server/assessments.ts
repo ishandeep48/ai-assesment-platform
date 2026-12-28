@@ -176,20 +176,24 @@ export function getRuns(assessmentId: string, kind?: 'visible' | 'hidden'): RunR
  * deliberately kept: it is platform config, not account data. Returns the
  * number of assessments that were removed.
  */
-export function clearAccountData(): number {
-  const before = queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM assessments');
-  getDb().prepare('DELETE FROM assessments').run();
+export function clearAccountData(userId?: string): number {
+  const db = getDb();
+  const before = userId
+    ? queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM assessments WHERE user_id = ?', userId)
+    : queryOne<{ n: number }>('SELECT COUNT(*) AS n FROM assessments');
+  if (userId) db.prepare('DELETE FROM assessments WHERE user_id = ?').run(userId);
+  else db.prepare('DELETE FROM assessments').run();
   return before?.n ?? 0;
 }
 
-export function createAssessment(configInput: unknown): string {
+export function createAssessment(configInput: unknown, userId?: string): string {
   const config = parseConfig(configInput);
   const db = getDb();
   const id = newId();
   db.prepare(
-    `INSERT INTO assessments (id, status, config_json, type, created_at, status_history_json, attempts_used)
-     VALUES (?, 'IDLE', ?, ?, ?, '[]', 0)`,
-  ).run(id, JSON.stringify(config), config.type, Date.now());
+    `INSERT INTO assessments (id, status, config_json, type, created_at, status_history_json, attempts_used, user_id)
+     VALUES (?, 'IDLE', ?, ?, ?, '[]', 0, ?)`,
+  ).run(id, JSON.stringify(config), config.type, Date.now(), userId ?? null);
   logEvent(id, 'assessment_started', { config });
   setStatus(id, 'GENERATING_QUESTION');
   // Fire-and-forget; errors are recorded on the row and surfaced in the UI.
@@ -817,12 +821,14 @@ export function startTimer(intervalMs = 1000): NodeJS.Timeout {
 // Views
 // ---------------------------------------------------------------------------
 
-export function listAssessments(): AssessmentSummary[] {
+export function listAssessments(userId?: string): AssessmentSummary[] {
   const rows = queryAll<Record<string, unknown>>(
     `SELECT a.id, a.status, a.type, a.created_at, a.started_at, a.deadline_at, a.submitted_at, a.time_used_s,
             a.score, a.attempts_used, a.config_json, q.title, q.topic, q.difficulty
      FROM assessments a LEFT JOIN questions q ON q.id = a.question_id
+     ${userId ? 'WHERE a.user_id = ?' : ''}
      ORDER BY a.created_at DESC`,
+    ...(userId ? [userId] : []),
   );
   return rows.map((r) => {
     const config = JSON.parse(r.config_json as string) as AssessmentConfig;
@@ -844,11 +850,13 @@ export function listAssessments(): AssessmentSummary[] {
   });
 }
 
-export function getActiveAssessmentId(): string | null {
+export function getActiveAssessmentId(userId?: string): string | null {
   const row = queryOne<{ id: string }>(
     `SELECT id FROM assessments
      WHERE status IN ('READY','IN_PROGRESS','EVALUATED','GENERATING_QUESTION')
+       ${userId ? 'AND user_id = ?' : ''}
      ORDER BY created_at DESC LIMIT 1`,
+    ...(userId ? [userId] : []),
   );
   return row?.id ?? null;
 }

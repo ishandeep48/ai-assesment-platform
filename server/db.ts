@@ -157,6 +157,30 @@ UPDATE assessments SET type = 'debugging'
     AND question_id IN (SELECT id FROM questions WHERE starter_code <> '');
 `;
 
+// V6: authentication + per-user data isolation (additive). users + sessions
+// tables; assessments gains a nullable user_id. Legacy rows (user_id IS NULL)
+// are adopted by the first account created (see auth.ts registerUser).
+const SCHEMA_V6 = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  username TEXT NOT NULL UNIQUE,
+  password_hash TEXT NOT NULL,
+  display_name TEXT NOT NULL DEFAULT '',
+  role TEXT NOT NULL DEFAULT 'user',
+  created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+ALTER TABLE assessments ADD COLUMN user_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_assessments_user ON assessments(user_id);
+`;
+
 /**
  * Forward-only migration. Backs the DB file up before applying so a failed
  * migration can always be restored from data/app.db.bak-<ts>.
@@ -221,6 +245,15 @@ export function initDb(): void {
     }
     db.exec(SCHEMA_V5);
     db.prepare('UPDATE schema_version SET version = 5').run();
+  }
+
+  if (version < 6) {
+    if (existed && fs.statSync(DB_PATH).size > 0) {
+      const bak = `${DB_PATH}.bak-${Date.now()}`;
+      fs.copyFileSync(DB_PATH, bak);
+    }
+    db.exec(SCHEMA_V6);
+    db.prepare('UPDATE schema_version SET version = 6').run();
   }
 
   // Boot-time sweep: remove stale run directories from interrupted sessions.

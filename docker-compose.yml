@@ -33,6 +33,9 @@ services:
       # cascade removes their questions/tests/runs/snapshots/chats). Uncomment
       # to enable; omit or 0 = never delete anything.
       # DAP_RETENTION_DAYS: "90"
+      # Behind a TLS reverse proxy? Set to "1" so the session cookie is flagged
+      # Secure (sent only over HTTPS).
+      # DAP_COOKIE_SECURE: "1"
     extra_hosts:
       # Makes host.docker.internal resolve on Linux too (Docker Desktop has it built in).
       - "host.docker.internal:host-gateway"

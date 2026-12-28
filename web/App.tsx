@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Link, NavLink, Navigate, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { Link, NavLink, Navigate, Route, Routes, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   LayoutDashboard,
   // Sparkles, // Practice panel (commented out below)
@@ -9,17 +9,22 @@ import {
   BarChart3,
   Settings as SettingsIcon,
   SquarePen,
+  User,
   type LucideIcon,
 } from 'lucide-react';
 import { ThemeToggle, SandboxChip } from './chrome';
+import { AuthProvider, useAuth } from './auth';
 import type { VisibleTestResult } from '@shared/types';
 import Dashboard from './pages/Dashboard';
 import Landing from './pages/Landing';
+import Login from './pages/Login';
+import Register from './pages/Register';
 import NewAssessment from './pages/NewAssessment';
 import Workbench from './pages/Workbench';
 import Results from './pages/Results';
 import QuestionHistory from './pages/QuestionHistory';
 import Performance from './pages/Performance';
+import Profile from './pages/Profile';
 import Settings from './pages/Settings';
 
 // ---------- shared components ----------
@@ -156,10 +161,15 @@ const NAV: { to: string; end?: boolean; label: string; icon: LucideIcon }[] = [
   // { label: 'Coding Assessments', icon: Code2, soon: true },
   { to: '/app/history', label: 'Question History', icon: History },
   { to: '/app/analytics', label: 'Performance', icon: BarChart3 },
+  { to: '/app/profile', label: 'Profile', icon: User },
   { to: '/app/settings', label: 'Settings', icon: SettingsIcon },
 ];
 
 function TopNav() {
+  const { user, logout } = useAuth();
+  const navigate = useNavigate();
+  // Instance configuration (Settings) is admin-only; everyone else gets Profile.
+  const items = NAV.filter((item) => item.to !== '/app/settings' || user?.role === 'admin');
   return (
     <header className="topnav">
       <div className="topnav-inner">
@@ -173,7 +183,7 @@ function TopNav() {
         </Link>
 
         <nav className="topnav-nav" aria-label="Main">
-          {NAV.map((item) => (
+          {items.map((item) => (
             <NavLink
               key={item.label}
               to={item.to}
@@ -189,6 +199,28 @@ function TopNav() {
         <div className="topnav-actions">
           <SandboxChip />
           <ThemeToggle />
+          {user && (
+            <>
+              <NavLink
+                to="/app/profile"
+                className="nav-item user-chip"
+                title={`Signed in as ${user.username}`}
+              >
+                <User className="nav-icon" size={16} strokeWidth={1.9} aria-hidden="true" />
+                <span className="nav-label">{user.displayName || user.username}</span>
+              </NavLink>
+              <button
+                type="button"
+                className="btn btn-sm btn-secondary"
+                onClick={async () => {
+                  await logout();
+                  navigate('/login');
+                }}
+              >
+                Log out
+              </button>
+            </>
+          )}
         </div>
       </div>
     </header>
@@ -219,68 +251,107 @@ function Legacy({ section }: { section: string }) {
   return <Navigate to={`/app/${section}${suffix}`} replace />;
 }
 
+/** Gate for every /app route: wait for the session, bounce to /login if absent. */
+function AppRoute({ children }: { children: React.ReactNode }) {
+  const { user, loading } = useAuth();
+  const location = useLocation();
+  if (loading) {
+    return (
+      <div className="app-shell">
+        <TopNav />
+        <main className="main" id="main-content">
+          <div className="muted" style={{ padding: 32 }}>
+            Loading…
+          </div>
+        </main>
+      </div>
+    );
+  }
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  return <Shell>{children}</Shell>;
+}
+
+/** Instance configuration (LLM, scoring, sandbox) is admin-only. */
+function AdminOnly({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  if (user && user.role !== 'admin') return <Navigate to="/app" replace />;
+  return <>{children}</>;
+}
+
 export default function App() {
   return (
-    <>
+    <AuthProvider>
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
       <Routes>
         <Route path="/" element={<Landing />} />
+        <Route path="/login" element={<Login />} />
+        <Route path="/register" element={<Register />} />
         <Route
           path="/app"
           element={
-            <Shell>
+            <AppRoute>
               <Dashboard />
-            </Shell>
+            </AppRoute>
           }
         />
         <Route
           path="/app/new"
           element={
-            <Shell>
+            <AppRoute>
               <NewAssessment />
-            </Shell>
+            </AppRoute>
           }
         />
         <Route
           path="/app/assessment/:id"
           element={
-            <Shell>
+            <AppRoute>
               <Workbench />
-            </Shell>
+            </AppRoute>
           }
         />
         <Route
           path="/app/results/:id"
           element={
-            <Shell>
+            <AppRoute>
               <Results />
-            </Shell>
+            </AppRoute>
           }
         />
         <Route
           path="/app/history"
           element={
-            <Shell>
+            <AppRoute>
               <QuestionHistory />
-            </Shell>
+            </AppRoute>
           }
         />
         <Route
           path="/app/analytics"
           element={
-            <Shell>
+            <AppRoute>
               <Performance />
-            </Shell>
+            </AppRoute>
+          }
+        />
+        <Route
+          path="/app/profile"
+          element={
+            <AppRoute>
+              <Profile />
+            </AppRoute>
           }
         />
         <Route
           path="/app/settings"
           element={
-            <Shell>
-              <Settings />
-            </Shell>
+            <AppRoute>
+              <AdminOnly>
+                <Settings />
+              </AdminOnly>
+            </AppRoute>
           }
         />
         {/* legacy redirects */}
@@ -292,6 +363,6 @@ export default function App() {
         <Route path="/results/:id" element={<Legacy section="results" />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
-    </>
+    </AuthProvider>
   );
 }

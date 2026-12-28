@@ -37,16 +37,26 @@ function mean(values: number[]): number | null {
 
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-function count(sql: string): number {
-  const row = queryAll<{ c: number | bigint }>(sql)[0];
+function count(sql: string, ...params: (string | number | bigint | null)[]): number {
+  const row = queryAll<{ c: number | bigint }>(sql, ...params)[0];
   return row ? Number(row.c) : 0;
 }
 
-export function getAnalytics(): AnalyticsView {
+export function getAnalytics(userId?: string): AnalyticsView {
+  // When scoping to one user, derived tables (events / assistant_messages /
+  // test_runs) are restricted to that user's assessments; `tests` reaches them
+  // through questions. Omitted userId = unscoped (legacy / admin-wide view).
+  const scope = userId
+    ? 'AND assessment_id IN (SELECT id FROM assessments WHERE user_id = ?)'
+    : '';
+  const scopeParams: (string | number)[] = userId ? [userId] : [];
+
   const rows = queryAll<AnalyticsRow>(
     `SELECT a.status, a.created_at, a.submitted_at, a.time_used_s, a.score, a.score_json,
             q.difficulty, q.topic
-     FROM assessments a LEFT JOIN questions q ON q.id = a.question_id`,
+     FROM assessments a LEFT JOIN questions q ON q.id = a.question_id
+     ${userId ? 'WHERE a.user_id = ?' : ''}`,
+    ...(userId ? [userId] : []),
   );
 
   const completedRows = rows.filter((r) => COMPLETED_STATUSES.includes(r.status));
@@ -139,29 +149,38 @@ export function getAnalytics(): AnalyticsView {
     max: e.max,
   }));
 
-  const hintsUsed = count("SELECT COUNT(*) AS c FROM events WHERE type = 'hint_requested'");
+  const hintsUsed = count(
+    `SELECT COUNT(*) AS c FROM events WHERE type = 'hint_requested' ${scope}`,
+    ...scopeParams,
+  );
   const assistantBlocked = count(
-    'SELECT COUNT(*) AS c FROM assistant_messages WHERE blocked = 1',
+    `SELECT COUNT(*) AS c FROM assistant_messages WHERE blocked = 1 ${scope}`,
+    ...scopeParams,
   );
   const assistantTurns = count(
-    "SELECT COUNT(*) AS c FROM assistant_messages WHERE role = 'assistant'",
+    `SELECT COUNT(*) AS c FROM assistant_messages WHERE role = 'assistant' ${scope}`,
+    ...scopeParams,
   );
   const aiTokensRow = queryOne<{ s: number | bigint | null }>(
     `SELECT SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)) AS s
-     FROM assistant_messages WHERE role = 'assistant'`,
+     FROM assistant_messages WHERE role = 'assistant' ${scope}`,
+    ...scopeParams,
   );
   const aiTokensUsed = Number(aiTokensRow?.s ?? 0);
 
   // Most-missed hidden-test categories: aggregate hidden runs' failed results.
   const testCat = new Map<number, TestCategory>();
-  for (const t of queryAll<{ id: number; category: TestCategory }>(
-    'SELECT id, category FROM tests',
-  )) {
+  const testCatSql = userId
+    ? `SELECT t.id, t.category FROM tests t
+       WHERE t.question_id IN (SELECT id FROM questions WHERE assessment_id IN (SELECT id FROM assessments WHERE user_id = ?))`
+    : 'SELECT id, category FROM tests';
+  for (const t of queryAll<{ id: number; category: TestCategory }>(testCatSql, ...scopeParams)) {
     testCat.set(t.id, t.category);
   }
   const missMap = new Map<TestCategory, { missed: number; total: number }>();
   for (const run of queryAll<{ results_json: string }>(
-    "SELECT results_json FROM test_runs WHERE kind = 'hidden'",
+    `SELECT results_json FROM test_runs WHERE kind = 'hidden' ${scope}`,
+    ...scopeParams,
   )) {
     let results: VisibleTestResult[];
     try {

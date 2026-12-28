@@ -23,6 +23,14 @@ export class ApiError extends Error {
   }
 }
 
+export interface AuthUserView {
+  id: string;
+  username: string;
+  displayName: string;
+  role: 'admin' | 'user';
+  createdAt: number;
+}
+
 async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, {
     headers: init?.body ? { 'Content-Type': 'application/json' } : undefined,
@@ -102,6 +110,25 @@ export interface AssistantMessage {
 }
 
 export const api = {
+  // --- auth ---
+  register: (username: string, password: string, displayName?: string) =>
+    http<{ user: AuthUserView }>('/api/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, displayName }),
+    }),
+  login: (username: string, password: string) =>
+    http<{ user: AuthUserView }>('/api/auth/login', {
+      method: 'POST',
+      body: JSON.stringify({ username, password }),
+    }),
+  logout: () => http<{ ok: boolean }>('/api/auth/logout', { method: 'POST' }),
+  me: () => http<{ user: AuthUserView }>('/api/auth/me'),
+  updateProfile: (displayName: string) =>
+    http<{ user: AuthUserView }>('/api/auth/profile', {
+      method: 'PUT',
+      body: JSON.stringify({ displayName }),
+    }),
+
   health: () => http<{ ok: boolean; sandbox: SandboxStatusView }>('/api/health'),
   topics: () => http<Record<string, string[]>>('/api/topics'),
 

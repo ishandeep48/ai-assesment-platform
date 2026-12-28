@@ -12,6 +12,9 @@ export default defineConfig({
   use: {
     baseURL: 'http://localhost:5178',
     trace: 'retain-on-failure',
+    // global-setup.ts registers the first (admin) user on the fresh e2e DB and
+    // saves an authenticated session here, so every test runs signed in.
+    storageState: 'tests/e2e/.auth/user.json',
   },
   projects: [
     {

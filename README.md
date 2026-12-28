@@ -145,6 +145,9 @@ npm start          # API + app on http://localhost:5177
 
 Dev mode with hot reload: `npm run dev` — Vite on :5173, API proxied from :5177.
 
+On first run, open the app and **create your account** — the first account becomes the
+administrator and owns the LLM / scoring settings; later accounts are isolated users.
+
 > If your default Node.js is older than 22.13, use `nvm` or prepend a newer installation to
 > your `PATH`.
 
@@ -183,6 +186,10 @@ explicit confirmation. LLM settings, scoring policy and theme are kept.
 
 ## Security
 
+- **Accounts & isolation** — username/password sign-in (scrypt-hashed passwords, httpOnly
+  sessions) with per-user data isolation: every assessment belongs to one account and no
+  user can read or change another's. The first account registered becomes the admin (it
+  owns the LLM / scoring settings); everyone else gets isolated assessments + a profile.
 - User code is never executed inside the server process — only inside the isolated sandbox
   (CPU / memory / time / output limits, filesystem and network restrictions).
 - Hidden tests, the reference solution and scoring internals stay server-side until

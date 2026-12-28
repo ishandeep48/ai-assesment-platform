@@ -6,15 +6,18 @@ in every exported Markdown report. Nothing here is decorative.
 
 ## Threat model
 
-The code being executed is written by the single local user of this machine (or by an LLM
-they configured). The platform is **local-first and single-user**: there is no auth, no
-multi-tenancy, and no network exposure beyond `localhost`. The goals are therefore:
+The platform is **local-first** and supports **authenticated multi-user** operation: every
+account gets an isolated slice of the data (see "Authentication and per-user isolation"
+below). There are no fine-grained roles beyond `admin` and `user`, and an instance is still
+a single trust domain — it is not designed to run strangers' code on shared infrastructure
+without the caveats at the end of the web-hardening section. The code-execution goals are:
 
 1. Untrusted/buggy candidate code must not escape its run (filesystem, network, processes,
    resources, secrets).
 2. The user's own secrets (API keys, home-directory files) must not be readable by
    candidate code or leaked to the browser.
-3. Hidden-test data must never reach the browser before submission.
+3. Hidden-test data must never reach the browser before submission — for any user.
+4. One user's assessments, runs and chats must never be readable or mutable by another.
 
 ## Execution sandbox ladder (auto-detected at boot)
 
@@ -158,6 +161,35 @@ in-progress work is untouched. **Off by default** — nothing is ever deleted un
   Caddy / nginx / a tunnel for TLS; the headers above are sent regardless.
 - **The LLM key lives server-side** in `data/app.db`. On a shared or public host that is a
   secret at rest on the server — a client-side (BYOK) key model would remove it entirely.
+
+## Authentication & per-user isolation
+
+- **Accounts.** Users register with a username + password (min 8 chars). Passwords are
+  hashed with Node's built-in **scrypt** (memory-hard, random per-user salt, timing-safe
+  verification) — never stored or logged in plaintext. The **first** account registered on
+  a database becomes the `admin` and adopts any pre-auth (legacy) assessments, so data that
+  predates the feature is never orphaned.
+- **Sessions.** Logging in issues an opaque random token stored server-side in the
+  `sessions` table and delivered as an **httpOnly, SameSite=Lax** cookie (path `/`, 30-day
+  expiry). The token is never exposed to page scripts, so XSS cannot read it; SameSite=Lax
+  withholds it on cross-site requests (CSRF). Set `DAP_COOKIE_SECURE=1` behind a TLS proxy
+  so the cookie travels only over HTTPS. Expired sessions are pruned at boot and lazily.
+- **Per-user data isolation.** Every assessment carries a `user_id`. List, active,
+  analytics and account-data operations are scoped to the caller, and every
+  `/api/assessments/<id>…` route verifies ownership before touching a row — a non-owner
+  gets `404` (not `403`), so assessment existence is not leaked. Derived rows (questions,
+  tests, events, snapshots, runs, assistant messages) hang off the assessment via foreign
+  keys, so they are isolated transitively. An automated test asserts one account cannot
+  list, act on, or clear another's data.
+- **Admin vs user.** Instance configuration — the LLM provider/key, scoring policy, sandbox
+  re-probe — is **admin-only** (`PUT /api/settings`, test-connection, detect-models and
+  sandbox/reprobe return `403` for non-admins, and the Settings page is hidden). Every
+  authenticated user gets isolated assessments, analytics and a **profile** page (display
+  name + "clear my data", which wipes only their own account).
+- **What this is not.** No email verification, no password reset, no per-account login
+  lockout beyond the global API rate limit, and no per-user API keys — the LLM endpoint and
+  any key stay instance-wide (admin-configured). The BYOK design below is what would keep
+  keys entirely client-side.
 
 ## The AI assistant (two contracts, one structural seam)
 

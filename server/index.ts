@@ -28,10 +28,10 @@ if (nodeMajor < 22 || (nodeMajor === 22 && nodeMinor < 13)) {
 }
 
 import express from 'express';
-import rateLimit from 'express-rate-limit';
+import { rateLimit } from 'express-rate-limit';
 import path from 'node:path';
 import fs from 'node:fs';
-import { initDb, closeDb } from './db.js';
+import { initDb, closeDb, queryOne } from './db.js';
 import { seedSettingsFromEnv, getLlmSettings, updateLlmSettings, publicLlmSettings, getAppSettings, updateAppSettings } from './settings.js';
 import { probeBackends, getSandboxStatus, SandboxUnavailableError } from './sandbox/index.js';
 import { createAssessment, startAssessment, saveCode, resetCode, runVisibleTestsAsync, submitAssessment, finishAssessment, requestHint, retryGeneration, cancelGeneration, getAssessmentView, listAssessments, getActiveAssessmentId, getReport, startTimer, clearAccountData, purgeOldAssessments } from './assessments.js';
@@ -41,10 +41,24 @@ import { GenerationError } from './llm/index.js';
 import { QuestionValidationError } from './questions.js';
 import { askAssistant, getAssistantTranscript, recordAssistantCodeInsert, AssistantError } from './assistant.js';
 import { parseLlmSettings } from '../shared/schemas.js';
+import {
+  registerUser,
+  authenticate,
+  createSession,
+  deleteSession,
+  getSessionUser,
+  pruneExpiredSessions,
+  updateDisplayName,
+  getUserById,
+  AuthError,
+  SESSION_COOKIE,
+} from './auth.js';
+import type { AuthUser } from './auth.js';
 import { TOPIC_BANK } from './llm/prompt.js';
 
 initDb();
 seedSettingsFromEnv();
+pruneExpiredSessions();
 
 const app = express();
 app.use(express.json({ limit: '2mb' }));
@@ -87,6 +101,94 @@ const apiLimiter = rateLimit({
 });
 app.use('/api', apiLimiter);
 
+// --- auth --------------------------------------------------------------------
+type AuthedRequest = express.Request & { user?: AuthUser };
+
+function parseCookie(header: string | undefined, name: string): string | undefined {
+  if (!header) return undefined;
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    if (part.slice(0, idx).trim() === name) {
+      const v = part.slice(idx + 1).trim();
+      try {
+        return decodeURIComponent(v);
+      } catch {
+        return v;
+      }
+    }
+  }
+  return undefined;
+}
+
+function sessionCookieOpts(expires?: Date) {
+  return {
+    httpOnly: true,
+    sameSite: 'lax' as const,
+    // Only mark the cookie Secure when actually serving over HTTPS (set
+    // DAP_COOKIE_SECURE=1 behind a TLS reverse proxy). Default is plain HTTP/local.
+    secure: process.env.DAP_COOKIE_SECURE === '1',
+    path: '/',
+    ...(expires ? { expires } : {}),
+  };
+}
+
+function requireAuth(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  if (!(req as AuthedRequest).user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  next();
+}
+
+function requireAdmin(req: express.Request, res: express.Response, next: express.NextFunction): void {
+  const user = (req as AuthedRequest).user;
+  if (!user || user.role !== 'admin') {
+    res.status(403).json({ error: 'Admin access required.' });
+    return;
+  }
+  next();
+}
+
+// Ownership guard for /api/assessments/<id>…: the assessment must belong to the
+// caller. Non-assessment segments (list, create, "active") pass through.
+function requireAssessmentOwnership(
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction,
+): void {
+  const user = (req as AuthedRequest).user!;
+  const pathOnly = (req.originalUrl || req.url).split('?')[0];
+  const seg = pathOnly.match(/^\/api\/assessments\/([^/]+)/)?.[1];
+  if (!seg || seg === 'active') {
+    next();
+    return;
+  }
+  const row = queryOne<{ user_id: string | null }>('SELECT user_id FROM assessments WHERE id = ?', seg);
+  if (!row || row.user_id !== user.userId) {
+    res.status(404).json({ error: 'Assessment not found.' });
+    return;
+  }
+  next();
+}
+
+// Resolve the session cookie into req.user (non-blocking; routes decide).
+app.use('/api', (req, _res, next) => {
+  const token = parseCookie(req.headers.cookie, SESSION_COOKIE);
+  if (token) {
+    const user = getSessionUser(token);
+    if (user) (req as AuthedRequest).user = user;
+  }
+  next();
+});
+
+// Everything below /api requires a session except /api/auth, /api/health, /api/topics.
+app.use('/api/assessments', requireAuth, requireAssessmentOwnership);
+app.use('/api/analytics', requireAuth);
+app.use('/api/account', requireAuth);
+app.use('/api/settings', requireAuth);
+app.use('/api/sandbox', requireAuth);
+
 const wrap = (fn: (req: express.Request, res: express.Response) => unknown | Promise<unknown>) =>
   async (req: express.Request, res: express.Response, next: express.NextFunction) => {
     try {
@@ -110,6 +212,71 @@ app.get('/api/topics', (_req, res) => {
   res.json(TOPIC_BANK);
 });
 
+// --- auth routes (public) ----------------------------------------------------
+
+app.post(
+  '/api/auth/register',
+  wrap((req, res) => {
+    const body = (req.body ?? {}) as { username?: unknown; password?: unknown; displayName?: unknown };
+    const user = registerUser(
+      typeof body.username === 'string' ? body.username : '',
+      typeof body.password === 'string' ? body.password : '',
+      typeof body.displayName === 'string' ? body.displayName : undefined,
+    );
+    const { token, expiresAt } = createSession(user.id);
+    res.cookie(SESSION_COOKIE, token, sessionCookieOpts(new Date(expiresAt)));
+    res.status(201).json({ user });
+  }),
+);
+
+app.post(
+  '/api/auth/login',
+  wrap((req, res) => {
+    const body = (req.body ?? {}) as { username?: unknown; password?: unknown };
+    const user = authenticate(
+      typeof body.username === 'string' ? body.username : '',
+      typeof body.password === 'string' ? body.password : '',
+    );
+    if (!user) {
+      res.status(401).json({ error: 'Invalid username or password.' });
+      return;
+    }
+    const { token, expiresAt } = createSession(user.id);
+    res.cookie(SESSION_COOKIE, token, sessionCookieOpts(new Date(expiresAt)));
+    res.json({ user });
+  }),
+);
+
+app.post('/api/auth/logout', (req, res) => {
+  const token = parseCookie(req.headers.cookie, SESSION_COOKIE);
+  if (token) deleteSession(token);
+  res.clearCookie(SESSION_COOKIE, sessionCookieOpts());
+  res.json({ ok: true });
+});
+
+app.get('/api/auth/me', (req, res) => {
+  const user = (req as AuthedRequest).user;
+  if (!user) {
+    res.status(401).json({ error: 'Not authenticated.' });
+    return;
+  }
+  res.json({ user: getUserById(user.userId) ?? user });
+});
+
+app.put(
+  '/api/auth/profile',
+  requireAuth,
+  wrap((req, res) => {
+    const user = (req as AuthedRequest).user!;
+    const body = (req.body ?? {}) as { displayName?: unknown };
+    const updated = updateDisplayName(
+      user.userId,
+      typeof body.displayName === 'string' ? body.displayName : '',
+    );
+    res.json({ user: updated });
+  }),
+);
+
 // --- settings --------------------------------------------------------------
 
 app.get('/api/settings', (_req, res) => {
@@ -118,6 +285,7 @@ app.get('/api/settings', (_req, res) => {
 
 app.put(
   '/api/settings',
+  requireAdmin,
   wrap((req, res) => {
     const { llm, app: appPatch } = (req.body ?? {}) as { llm?: Record<string, unknown>; app?: Record<string, unknown> };
     if (llm) updateLlmSettings(llm as Parameters<typeof updateLlmSettings>[0]);
@@ -128,6 +296,7 @@ app.put(
 
 app.post(
   '/api/settings/test-connection',
+  requireAdmin,
   wrap(async (req, res) => {
     const base = getLlmSettings();
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -152,6 +321,7 @@ app.post(
 
 app.post(
   '/api/settings/detect-models',
+  requireAdmin,
   wrap(async (req, res) => {
     const base = getLlmSettings();
     const body = (req.body ?? {}) as Record<string, unknown>;
@@ -172,6 +342,7 @@ app.get('/api/sandbox/status', (_req, res) => {
 
 app.post(
   '/api/sandbox/reprobe',
+  requireAdmin,
   wrap(async (_req, res) => {
     res.json(await probeBackends());
   }),
@@ -182,25 +353,25 @@ app.post(
 app.post(
   '/api/assessments',
   wrap((req, res) => {
-    const id = createAssessment(req.body);
+    const id = createAssessment(req.body, (req as AuthedRequest).user!.userId);
     res.status(201).json({ id });
   }),
 );
 
 app.delete(
   '/api/account/data',
-  wrap((_req, res) => {
-    const deleted = clearAccountData();
+  wrap((req, res) => {
+    const deleted = clearAccountData((req as AuthedRequest).user!.userId);
     res.json({ deleted });
   }),
 );
 
-app.get('/api/assessments', (_req, res) => {
-  res.json(listAssessments());
+app.get('/api/assessments', (req, res) => {
+  res.json(listAssessments((req as AuthedRequest).user!.userId));
 });
 
-app.get('/api/assessments/active', (_req, res) => {
-  res.json({ id: getActiveAssessmentId() });
+app.get('/api/assessments/active', (req, res) => {
+  res.json({ id: getActiveAssessmentId((req as AuthedRequest).user!.userId) });
 });
 
 app.get(
@@ -328,8 +499,8 @@ app.post('/api/assessments/:id/cancel', (req, res) => {
 
 // --- analytics -----------------------------------------------------------------
 
-app.get('/api/analytics', (_req, res) => {
-  res.json(getAnalytics());
+app.get('/api/analytics', (req, res) => {
+  res.json(getAnalytics((req as AuthedRequest).user!.userId));
 });
 
 app.get(
@@ -383,6 +554,10 @@ app.use(
     }
     if (err instanceof AssistantError) {
       res.status(err.status).json({ error: err.message });
+      return;
+    }
+    if (err instanceof AuthError) {
+      res.status(400).json({ error: err.message });
       return;
     }
     if (err.name === 'ZodError') {
