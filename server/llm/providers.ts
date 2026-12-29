@@ -295,9 +295,9 @@ export async function callOpenAIRich(
         `The model spent its entire token budget on reasoning (finish_reason=${fr ?? 'unknown'}, ` +
           `max_tokens=${settings.maxTokens}${rt}) and produced no answer. The effective ceiling is ` +
           'min(the per-operation output budget, Settings "Max generation tokens") — raising that ' +
-          'setting cannot exceed the operation budget in server/tokens/config.ts. Set "Reasoning ' +
-          'effort" to none (disables thinking on reasoning-capable servers); question generation ' +
-          'pins reasoning off unless you configure a level.',
+          'setting cannot exceed the operation budget in server/tokens/config.ts. Stage-2 question ' +
+          'generation always runs with reasoning off; if ideation starves, set its reasoning effort ' +
+          'to none in Settings.',
         'budget',
       );
     }

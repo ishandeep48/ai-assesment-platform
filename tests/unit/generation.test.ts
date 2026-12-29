@@ -270,13 +270,13 @@ describe('generateQuestion state machine', () => {
 });
 
 describe('generateQuestion — reasoning pinning', () => {
-  it('pins reasoning off for generation calls unless explicitly configured', async () => {
+  it('runs ideation with reasoning off by default; stage 2 is always off', async () => {
     const bodies = mockGenerationSequence([
       { content: JSON.stringify(blueprint), finish_reason: 'stop' },
       { content: JSON.stringify(stubQuestion('Easy')), finish_reason: 'stop' },
     ]);
     await generateQuestion(config, [], async () => {}, () => {});
-    // ideation + generation: both must send reasoning_effort none, so a
+    // blank setting = off for ideation, and stage 2 never thinks: a
     // think-by-default server cannot starve the whole ceiling on hidden thinking.
     expect(bodies).toHaveLength(2);
     for (const b of bodies) {
@@ -284,16 +284,15 @@ describe('generateQuestion — reasoning pinning', () => {
     }
   });
 
-  it('respects an explicitly configured reasoning level', async () => {
-    settingsMock.reasoningEffort = 'low';
+  it('lets the configured level think in ideation while stage 2 stays off', async () => {
+    settingsMock.reasoningEffort = 'xhigh';
     const bodies = mockGenerationSequence([
       { content: JSON.stringify(blueprint), finish_reason: 'stop' },
       { content: JSON.stringify(stubQuestion('Easy')), finish_reason: 'stop' },
     ]);
     await generateQuestion(config, [], async () => {}, () => {});
-    for (const b of bodies) {
-      expect((JSON.parse(b) as { reasoning_effort?: string }).reasoning_effort).toBe('low');
-    }
+    const levels = bodies.map((b) => (JSON.parse(b) as { reasoning_effort?: string }).reasoning_effort);
+    expect(levels).toEqual(['xhigh', 'none']); // ideation thinks; the JSON writer never does
   });
 });
 

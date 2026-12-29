@@ -142,14 +142,17 @@ export async function generateQuestion(
   };
   throwIfAborted();
   const settings = getLlmSettings(userId);
-  // Generation is a mechanical three-stage pipeline: hidden thinking only adds
-  // latency, and on think-by-default servers it can consume the whole output
-  // ceiling (reasoning_tokens == max_tokens, empty content). Reasoning-capable
-  // servers honour reasoning_effort:"none" (probed), so pin it off unless the
-  // user explicitly configured a reasoning level in Settings.
-  const genSettings: LlmSettings = settings.reasoningEffort.trim()
-    ? settings
-    : { ...settings, reasoningEffort: 'none' };
+  // Stage-1 ideation may think: the user picks the level in Settings (any
+  // reasoning_effort string their server accepts; blank = off). Stage 2 is the
+  // strict-JSON writer and ALWAYS runs with reasoning off — on think-by-default
+  // servers hidden thinking there consumes the whole output ceiling
+  // (reasoning_tokens == max_tokens, empty content). Reasoning-capable servers
+  // honour reasoning_effort:"none" (probed).
+  const ideationSettings: LlmSettings = {
+    ...settings,
+    reasoningEffort: settings.reasoningEffort.trim() || 'none',
+  };
+  const stage2Settings: LlmSettings = { ...settings, reasoningEffort: 'none' };
   const topic = pickTopic(config);
 
   // ---- stub: deterministic fixture, still walks the stage states ----
@@ -188,7 +191,7 @@ export async function generateQuestion(
     try {
       ir = await budgetedChat({
         operation: 'questionGeneration',
-        settings: genSettings,
+        settings: ideationSettings,
         messages: ideationMessages,
         jsonMode: true,
         pinnedIndices: ideationMessages.map((_, idx) => idx),
@@ -257,7 +260,7 @@ export async function generateQuestion(
     try {
       gr = await budgetedChat({
         operation: 'questionGeneration',
-        settings: genSettings,
+        settings: stage2Settings,
         messages,
         jsonMode: true,
         pinnedIndices: messages.map((_, idx) => idx),

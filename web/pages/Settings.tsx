@@ -403,18 +403,26 @@ export default function Settings() {
                 />
               </div>
               <div className="field">
-                <label htmlFor="reasoning">Reasoning effort (optional)</label>
+                <label htmlFor="reasoning">Ideation reasoning effort</label>
                 <input
                   id="reasoning"
                   className="input"
-                  placeholder="none / low / high / xhigh (reasoning_effort)"
+                  list="reasoning-effort-levels"
+                  placeholder="off / low / medium / high / xhigh — or any level your server accepts"
                   value={form.reasoningEffort}
                   onChange={(e) => set('reasoningEffort', e.target.value)}
                 />
+                <datalist id="reasoning-effort-levels">
+                  <option value="none" />
+                  <option value="low" />
+                  <option value="medium" />
+                  <option value="high" />
+                  <option value="xhigh" />
+                </datalist>
                 <span className="hint">
-                  Sent as reasoning_effort, only when set. For reasoning models use “none” to disable
-                  thinking — “low” still burns the whole token budget on complex tasks and returns no
-                  answer.
+                  Thinking level for the Stage-1 ideation call, sent as reasoning_effort (blank =
+                  off). Stage-2 question generation always runs with reasoning off, so hidden
+                  thinking can never starve the JSON output budget.
                 </span>
               </div>
             </div>
