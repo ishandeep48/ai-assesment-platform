@@ -102,6 +102,24 @@ describe('stripInlineReasoning (thinking never reaches the candidate)', () => {
 });
 
 describe('callOpenAI', () => {
+  it('names the effective ceiling when reasoning starves the output', async () => {
+    mockFetchOnce(async () =>
+      jsonResponse({
+        choices: [{ message: { content: '' }, finish_reason: 'length' }],
+        usage: {
+          prompt_tokens: 10,
+          completion_tokens: 64,
+          completion_tokens_details: { reasoning_tokens: 64 },
+        },
+      }),
+    );
+    // The message must state max_tokens=64 (the clamped ceiling) — telling the
+    // user to raise Settings alone would be a lie: the operation budget caps it.
+    await expect(
+      callOpenAI({ ...baseSettings, maxTokens: 64 }, [{ role: 'user', content: 'x' }]),
+    ).rejects.toThrow(/max_tokens=64/);
+  });
+
   it('posts to /chat/completions and reads choices[0].message.content', async () => {
     const fetchMock = mockFetchOnce(async () =>
       jsonResponse({ choices: [{ message: { content: '{"ok":true}' } }] }),

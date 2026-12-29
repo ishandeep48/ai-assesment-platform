@@ -5,7 +5,7 @@ import {
   type GeneratedQuestionRaw,
   type QuestionBlueprint,
 } from '../../shared/schemas.js';
-import type { AssessmentConfig, GenerationProgress } from '../../shared/types.js';
+import type { AssessmentConfig, GenerationProgress, LlmSettings } from '../../shared/types.js';
 import { getLlmSettings } from '../settings.js';
 import { buildMessages, buildIdeationMessages, ALL_TOPICS } from './prompt.js';
 import { extractJson, LlmError, type ChatMessage } from './providers.js';
@@ -142,6 +142,14 @@ export async function generateQuestion(
   };
   throwIfAborted();
   const settings = getLlmSettings(userId);
+  // Generation is a mechanical three-stage pipeline: hidden thinking only adds
+  // latency, and on think-by-default servers it can consume the whole output
+  // ceiling (reasoning_tokens == max_tokens, empty content). Reasoning-capable
+  // servers honour reasoning_effort:"none" (probed), so pin it off unless the
+  // user explicitly configured a reasoning level in Settings.
+  const genSettings: LlmSettings = settings.reasoningEffort.trim()
+    ? settings
+    : { ...settings, reasoningEffort: 'none' };
   const topic = pickTopic(config);
 
   // ---- stub: deterministic fixture, still walks the stage states ----
@@ -180,7 +188,7 @@ export async function generateQuestion(
     try {
       ir = await budgetedChat({
         operation: 'questionGeneration',
-        settings,
+        settings: genSettings,
         messages: ideationMessages,
         jsonMode: true,
         pinnedIndices: ideationMessages.map((_, idx) => idx),
@@ -249,7 +257,7 @@ export async function generateQuestion(
     try {
       gr = await budgetedChat({
         operation: 'questionGeneration',
-        settings,
+        settings: genSettings,
         messages,
         jsonMode: true,
         pinnedIndices: messages.map((_, idx) => idx),

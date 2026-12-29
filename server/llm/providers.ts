@@ -289,10 +289,15 @@ export async function callOpenAIRich(
     ).usage?.completion_tokens_details?.reasoning_tokens;
     if (fr === 'length' || (reasoningTokens != null && reasoningTokens > 0)) {
       const rt = reasoningTokens != null ? `, reasoning_tokens=${reasoningTokens}` : '';
+      // State the EFFECTIVE ceiling: it is min(per-operation output budget,
+      // Settings max tokens), so raising the Settings value alone never helps.
       throw new LlmError(
-        `The model spent its entire token budget on reasoning (finish_reason=${fr ?? 'unknown'}${rt}) ` +
-          'and produced no answer. Set "Reasoning effort" to none (disables thinking on reasoning-capable ' +
-          'servers) and/or increase "Max generation tokens" in Settings.',
+        `The model spent its entire token budget on reasoning (finish_reason=${fr ?? 'unknown'}, ` +
+          `max_tokens=${settings.maxTokens}${rt}) and produced no answer. The effective ceiling is ` +
+          'min(the per-operation output budget, Settings "Max generation tokens") — raising that ' +
+          'setting cannot exceed the operation budget in server/tokens/config.ts. Set "Reasoning ' +
+          'effort" to none (disables thinking on reasoning-capable servers); question generation ' +
+          'pins reasoning off unless you configure a level.',
         'budget',
       );
     }

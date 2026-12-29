@@ -15,6 +15,9 @@ import type { AssessmentConfig, GenerationProgress } from '../../shared/types.js
 // with a fake LLM. vi.mock is hoisted above the imports, so this mocked settings
 // module is in place before server/llm/index.js loads: no DB is touched and the
 // provider resolves to openai (callOpenAI -> global fetch, which we stub).
+// reasoningEffort is mutable per test: '' = server default (think-by-default),
+// anything else = the user configured a level explicitly.
+const settingsMock = vi.hoisted(() => ({ reasoningEffort: '' }));
 vi.mock('../../server/settings.js', () => ({
   getLlmSettings: () => ({
     provider: 'openai',
@@ -26,7 +29,7 @@ vi.mock('../../server/settings.js', () => ({
     timeoutMs: 5000,
     maxTokens: 1024,
     temperature: 0.5,
-    reasoningEffort: '',
+    reasoningEffort: settingsMock.reasoningEffort,
   }),
 }));
 
@@ -80,7 +83,30 @@ function mockLLM(responses: string[]) {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  settingsMock.reasoningEffort = '';
 });
+
+// Ideation succeeds on call 0; the rest follow the sequence with the given
+// finish_reason. Request bodies are captured so tests can assert what was sent.
+function mockGenerationSequence(responses: { content: string; finish_reason: string }[]) {
+  const bodies: string[] = [];
+  callCount = 0;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (_url: string, init?: RequestInit) => {
+      bodies.push(String(init?.body));
+      const r = responses[Math.min(callCount, responses.length - 1)];
+      callCount++;
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: r.content }, finish_reason: r.finish_reason }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      );
+    }),
+  );
+  return bodies;
+}
 
 describe('blueprintSchema', () => {
   it('accepts a valid concept', () => {
@@ -243,30 +269,35 @@ describe('generateQuestion state machine', () => {
   });
 });
 
-describe('generateQuestion — truncation & malformed JSON', () => {
-  // Ideation always succeeds; generation responses follow the given sequence
-  // with the given finish_reason. Request bodies are captured so the tests can
-  // assert the correction message sent after a truncation.
-  function mockGenerationSequence(responses: { content: string; finish_reason: string }[]) {
-    const bodies: string[] = [];
-    callCount = 0;
-    vi.stubGlobal(
-      'fetch',
-      vi.fn(async (_url: string, init?: RequestInit) => {
-        bodies.push(String(init?.body));
-        const r = responses[Math.min(callCount, responses.length - 1)];
-        callCount++;
-        return new Response(
-          JSON.stringify({
-            choices: [{ message: { content: r.content }, finish_reason: r.finish_reason }],
-          }),
-          { status: 200, headers: { 'Content-Type': 'application/json' } },
-        );
-      }),
-    );
-    return bodies;
-  }
+describe('generateQuestion — reasoning pinning', () => {
+  it('pins reasoning off for generation calls unless explicitly configured', async () => {
+    const bodies = mockGenerationSequence([
+      { content: JSON.stringify(blueprint), finish_reason: 'stop' },
+      { content: JSON.stringify(stubQuestion('Easy')), finish_reason: 'stop' },
+    ]);
+    await generateQuestion(config, [], async () => {}, () => {});
+    // ideation + generation: both must send reasoning_effort none, so a
+    // think-by-default server cannot starve the whole ceiling on hidden thinking.
+    expect(bodies).toHaveLength(2);
+    for (const b of bodies) {
+      expect((JSON.parse(b) as { reasoning_effort?: string }).reasoning_effort).toBe('none');
+    }
+  });
 
+  it('respects an explicitly configured reasoning level', async () => {
+    settingsMock.reasoningEffort = 'low';
+    const bodies = mockGenerationSequence([
+      { content: JSON.stringify(blueprint), finish_reason: 'stop' },
+      { content: JSON.stringify(stubQuestion('Easy')), finish_reason: 'stop' },
+    ]);
+    await generateQuestion(config, [], async () => {}, () => {});
+    for (const b of bodies) {
+      expect((JSON.parse(b) as { reasoning_effort?: string }).reasoning_effort).toBe('low');
+    }
+  });
+});
+
+describe('generateQuestion — truncation & malformed JSON', () => {
   it('fails fast after ONE size-budget correction; truncated JSON is never accepted', async () => {
     const bodies = mockGenerationSequence([
       { content: JSON.stringify(blueprint), finish_reason: 'stop' },
