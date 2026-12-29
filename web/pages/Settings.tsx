@@ -17,6 +17,9 @@ interface LlmForm {
   reasoningEffort: string;
 }
 
+/** Preset reasoning levels for the ideation dropdown; Custom… covers the rest. */
+const REASONING_PRESETS = ['none', 'low', 'medium', 'high', 'xhigh'];
+
 export default function Settings() {
   const { user } = useAuth();
   const [settings, setSettings] = useState<SettingsView | null>(null);
@@ -33,6 +36,8 @@ export default function Settings() {
   const [detectedModels, setDetectedModels] = useState<string[]>([]);
   const [detecting, setDetecting] = useState(false);
   const [detectError, setDetectError] = useState<string | null>(null);
+  // True while the ideation reasoning field holds a free-form level (Custom…).
+  const [customReasoning, setCustomReasoning] = useState(false);
   const [customModel, setCustomModel] = useState(false);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -58,6 +63,10 @@ export default function Settings() {
           temperature: s.llm.temperature,
           reasoningEffort: s.llm.reasoningEffort,
         });
+        setCustomReasoning(
+          s.llm.reasoningEffort !== '' &&
+            !(REASONING_PRESETS as readonly string[]).includes(s.llm.reasoningEffort),
+        );
         setHintPenalty(s.app.hintPenaltyEach);
         setDefaultAi(s.app.defaultAiAssistance);
         setDefaultAiMode(s.app.defaultAiAssistanceMode);
@@ -404,25 +413,53 @@ export default function Settings() {
               </div>
               <div className="field">
                 <label htmlFor="reasoning">Ideation reasoning effort</label>
-                <input
+                <select
                   id="reasoning"
-                  className="input"
-                  list="reasoning-effort-levels"
-                  placeholder="off / low / medium / high / xhigh — or any level your server accepts"
-                  value={form.reasoningEffort}
-                  onChange={(e) => set('reasoningEffort', e.target.value)}
-                />
-                <datalist id="reasoning-effort-levels">
-                  <option value="none" />
-                  <option value="low" />
-                  <option value="medium" />
-                  <option value="high" />
-                  <option value="xhigh" />
-                </datalist>
+                  className="select"
+                  value={
+                    customReasoning
+                      ? 'custom'
+                      : form.reasoningEffort && form.reasoningEffort !== 'none'
+                        ? form.reasoningEffort
+                        : 'none'
+                  }
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v === 'custom') {
+                      setCustomReasoning(true);
+                      // keep an existing free-form value, else start empty
+                      set(
+                        'reasoningEffort',
+                        (REASONING_PRESETS as readonly string[]).includes(form.reasoningEffort) ||
+                          form.reasoningEffort === ''
+                          ? ''
+                          : form.reasoningEffort,
+                      );
+                    } else {
+                      setCustomReasoning(false);
+                      set('reasoningEffort', v);
+                    }
+                  }}
+                >
+                  <option value="none">None (off)</option>
+                  <option value="low">Low</option>
+                  <option value="medium">Medium</option>
+                  <option value="high">High</option>
+                  <option value="xhigh">XHigh (extra high)</option>
+                  <option value="custom">Custom…</option>
+                </select>
+                {customReasoning && (
+                  <input
+                    className="input"
+                    placeholder="any reasoning_effort your server accepts"
+                    value={form.reasoningEffort}
+                    onChange={(e) => set('reasoningEffort', e.target.value)}
+                  />
+                )}
                 <span className="hint">
-                  Thinking level for the Stage-1 ideation call, sent as reasoning_effort (blank =
-                  off). Stage-2 question generation always runs with reasoning off, so hidden
-                  thinking can never starve the JSON output budget.
+                  Thinking level for the Stage-1 ideation call, sent as reasoning_effort. Stage-2
+                  question generation always runs with reasoning off, so hidden thinking can never
+                  starve the JSON output budget. “Custom…” takes any level your server supports.
                 </span>
               </div>
             </div>
