@@ -5,6 +5,9 @@ import path from 'node:path';
 
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dap-lifecycle-'));
 process.env.DAP_DATA_DIR = tmpDir;
+// The stub fixture questions share titles across assessment types (and across
+// tests in this file); dedup would reject the repeats as duplicates.
+process.env.DAP_DISABLE_DEDUPE = '1';
 
 const { initDb, closeDb, getDb } = await import('../../server/db.js');
 const { seedSettingsFromEnv } = await import('../../server/settings.js');
@@ -261,6 +264,68 @@ describe.skipIf(!hasSandbox)('full assessment lifecycle (stub LLM + real sandbox
     for (const h of view.hints.revealed) {
       expect(ref.includes(h.text)).toBe(false);
     }
+  });
+
+  it('debugging hints are tiered and spoiler-free; hint 3 waits for a failing run', async () => {
+    const id = createAssessment({
+      difficulty: 'Easy',
+      type: 'debugging',
+      hintsEnabled: true,
+      visibleCount: 2,
+      hiddenCount: 5,
+      durationMin: 20,
+    });
+    const deadline = Date.now() + 90_000;
+    let row = getAssessmentRow(id);
+    while (Date.now() < deadline && row?.status !== 'READY') {
+      if (row?.status === 'IDLE' && row.last_error) {
+        throw new Error(`generation failed: ${row.last_error}`);
+      }
+      await sleep(500);
+      row = getAssessmentRow(id);
+    }
+    expect(row?.status).toBe('READY');
+    startAssessment(id);
+
+    const h1 = requestHint(id);
+    const h2 = requestHint(id);
+    // Hint 3 is gated: no failing visible run yet.
+    expect(() => requestHint(id)).toThrow(/unlocks after a visible test run that fails/);
+
+    // The buggy starter fails the first visible test — that failure unlocks hint 3.
+    const run = await runVisibleTestsAsync(id);
+    expect(run.compileOk).toBe(true);
+    expect(run.results.some((r) => !r.passed)).toBe(true);
+    const h3 = requestHint(id);
+    expect(() => requestHint(id)).toThrow(/All hints/);
+
+    // Tier roles: phase name, invariant question, edge-case categories.
+    expect(h1.text).toMatch(/phase/);
+    expect(h2.text).toMatch(/off-by-one/i);
+    expect(h3.text).toMatch(/categories/i);
+
+    // No hint may quote the starter, state the fix, or plug in instance values.
+    const q = getQuestionRow(row!.question_id!)!;
+    const explanations = JSON.parse(q.bug_explanations_json) as { description: string; fix: string }[];
+    const starterLines = q.starter_code.split('\n').map((l) => l.trim()).filter(Boolean);
+    for (const h of [h1, h2, h3]) {
+      expect(q.reference_code.includes(h.text)).toBe(false);
+      for (const e of explanations) {
+        expect(h.text).not.toContain(e.description);
+        expect(h.text).not.toContain(e.fix);
+      }
+      for (const line of starterLines) {
+        if (line.length >= 8) expect(h.text).not.toContain(line);
+      }
+      expect(h.text).not.toMatch(/\bfor\b\s*\(/);
+      expect(h.text).not.toContain('>=');
+      expect(h.text).not.toContain('size() - 1');
+      expect(h.text).not.toContain('2 2 2 2 2 2');
+      expect(h.text).not.toContain('adj[');
+    }
+
+    const view = getAssessmentView(id);
+    expect(view.hints.revealed).toHaveLength(3);
   });
 });
 

@@ -723,6 +723,32 @@ export async function finishAssessment(id: string): Promise<void> {
   setStatus(id, 'REPORT_GENERATED');
 }
 
+/**
+ * Topic → the algorithmic phase a debugging hint 1 may name. Deliberately
+ * coarse: it points at WHERE to think (the task's own examples: neighbour
+ * traversal, boundary handling), never at the planted bug itself.
+ */
+const DEBUGGING_PHASE: Record<string, string> = {
+  graphs: 'neighbour-traversal',
+  bfs: 'graph-traversal',
+  dfs: 'graph-traversal',
+  trees: 'tree-traversal',
+  'two pointers': 'index-traversal',
+  'sliding windows': 'window-boundary',
+  'binary search': 'search-boundary',
+  sorting: 'partition-and-boundary',
+  'hash maps': 'bucket-accumulation',
+  'basic dynamic programming': 'state-transition',
+  strings: 'character-scanning',
+  arrays: 'index-and-boundary',
+  indexing: 'index-and-boundary',
+  '2d arrays': 'index-and-boundary',
+  loops: 'loop-boundary',
+  recursion: 'recursive-descent',
+  'stack and queue': 'traversal-and-boundary',
+  'linked lists': 'traversal-and-boundary',
+};
+
 export function requestHint(id: string): HintRecord {
   const row = getAssessmentRow(id);
   if (!row) throw new Error('Assessment not found');
@@ -738,19 +764,42 @@ export function requestHint(id: string): HintRecord {
 
   let text: string;
   if (config.type === 'debugging') {
-    // Debugging hints: progressively narrow onto the planted bug. The starter
-    // compiles and runs, so the defect is logical; the later hints draw on the
-    // (post-assessment) bug explanations — opt-in, and each costs score.
-    const explanations = JSON.parse(q.bug_explanations_json) as { description: string; fix: string }[];
+    // Debugging hints are tiered and spoiler-free by design: hint 1 names the
+    // algorithmic PHASE to think in, hint 2 asks an invariant question about
+    // loop bounds, hint 3 lists edge-case CATEGORIES. None may quote the
+    // suspect line, state the fix condition, or plug in instance values — the
+    // bug explanations stay sealed until the post-assessment report.
     if (index === 0) {
-      text = `This challenge is about ${q.topic.toLowerCase()}. The program compiles and runs, so the defect is a logical one. Trace one failing visible test by hand, line by line, and compare what your code does with what the problem statement says it should do.`;
+      const phase = DEBUGGING_PHASE[q.topic.toLowerCase()] ?? 'data-processing';
+      text =
+        `This challenge is about ${q.topic.toLowerCase()} — focus on the ${phase} phase of the program. ` +
+        'The starter compiles and runs, so the defect is logical: trace one failing visible test by hand through that phase, ' +
+        'comparing what your code does with what the problem statement says it should do.';
     } else if (index === 1) {
-      text = explanations
-        .slice(0, 2)
-        .map((e, i) => `Direction ${i + 1}: ${e.description}`)
-        .join('\n');
+      text =
+        'Off-by-one check: pick the loop or range that walks the data and ask whether it covers exactly the right ' +
+        'elements — does it start one step late, or stop one step early? Decide that for yourself on a two-element ' +
+        'input before changing any code.';
     } else {
-      text = explanations.map((e) => `Fix: ${e.fix}`).join('\n');
+      // Hint 3 only unlocks once the candidate has a concrete failure to reason
+      // about: a visible run that failed (failing test or compile error).
+      const hasFailure = getRuns(id, 'visible').some((r) => {
+        if (r.compile_ok === 0) return true;
+        try {
+          return (JSON.parse(r.results_json) as { passed: boolean }[]).some((t) => t.passed === false);
+        } catch {
+          return false;
+        }
+      });
+      if (!hasFailure) {
+        throw new Error(
+          'Hint 3 unlocks after a visible test run that fails — run the visible tests first so you have a concrete failure to reason about.',
+        );
+      }
+      text =
+        'Edge-case categories for inputs like this one: empty input, a single element, repeated or duplicate elements, ' +
+        'self-loops or disconnected parts, and values at the extreme boundaries. Construct your own input for one of ' +
+        'these categories and run it against the visible tests.';
     }
   } else {
     // Coding hints (no planted bug to trace): progressive nudges derived from

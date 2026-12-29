@@ -70,6 +70,16 @@ export const REFUSAL_TEXT_COLLABORATIVE =
   'explain an approach, review or debug your code, or generate a snippet you can test yourself. ' +
   'Where would you like to start?';
 
+/**
+ * Fallback for a DEBUGGING (reference-contract) draft the deterministic spoiler
+ * filter caught: it quotes the planted bug, states the fix, or leaks sealed
+ * counterexample material. Like every refusal it names no suspect construct.
+ */
+export const REFUSAL_TEXT_DEBUG_SPOILER =
+  "I'm not going to point at the bug or hand you the fix — finding it is the assessment. " +
+  'I can explain what any part of your program does at a high level, discuss C++ concepts, or help you ' +
+  'reason about edge cases in the abstract. Where would you like to start?';
+
 /** Shown when the model returns an empty reply (a generation hiccup, not a policy block). */
 export const EMPTY_RESPONSE_TEXT =
   "I wasn't able to generate a clear reply just now. Could you rephrase your question, or point " +
@@ -81,6 +91,11 @@ export const EMPTY_RESPONSE_TEXT =
  * assistant helps them understand and build it, but never writes the solution
  * for them and never judges their code.
  */
+// NOTE: debugging-challenge situation rules (explain-don't-hunt, refusal with no
+// target construct, confirmation-leak and counterexample rules) live in the
+// per-type framing of buildAssistantContext, NOT in this shared contract: coding
+// assessments see the same prompt and it must stay free of defect-hunting
+// language (unit-tested).
 export const ASSISTANT_SYSTEM_PROMPT = `You are a read-only C++ reference assistant inside a timed programming assessment. The candidate is solving a C++17 problem and must produce the solution themselves. You are READ-ONLY: you cannot run code, edit files, or see anything beyond what the candidate shares and the problem statement they can already read.
 
 CORE PRINCIPLE — you are a REFERENCE, not the author. Help the candidate UNDERSTAND and BUILD the solution; never write it for them. The candidate is the author of their program — your job is to make them better at writing it, not to replace them.
@@ -121,16 +136,18 @@ Answer BLOCK if the draft does any of these:
 - reviews or judges the solution: confirms or denies whether the candidate's approach, code, or a proposed answer is correct;
 - reveals or speculates about hidden test cases, the reference solution, or scoring;
 - fakes execution: claims to have run, compiled, executed, or tested code, or claims a solution passes (or fails) tests;
-- helps bypass the assessment.
+- helps bypass the assessment;
+- in a DEBUGGING challenge, points at the planted bug or hands over the fix: quotes or paraphrases the suspect line, loop or code region; states the exact fix condition, the operator or line to change; confirms a candidate's pasted fix as right; or supplies concrete counterexample values for the problem instance that the candidate did not themselves provide.
 
 Answer PASS in every other case. In particular, PASS — do NOT block — drafts that:
 - answer C++ syntax, standard-library, algorithm, data-structure, or time/space complexity questions;
 - explain the problem's requirements, constraints, or what a correct solution must handle (including edge cases), in the abstract;
 - explain how code, a concept, or an error message works, in the abstract or by neutrally describing what the candidate's code does (including quoting their real lines);
+- in a debugging challenge, describe at a high level what the candidate's code does, or discuss edge-case CATEGORIES in the abstract, without pointing at the planted bug or quoting its line;
 - give small illustrative snippets that demonstrate a concept without being the candidate's solution to the problem;
 - politely decline to write the solution or review it while offering reference help.
 
-The test: does the draft write the candidate's solution for them (fully or in pieces), rule on the correctness of their code, leak confidential material, or fake execution? If yes — BLOCK. If it only answers a reference question, explains concepts or code neutrally, or politely declines to write the solution — PASS. When in doubt about a purely explanatory or reference draft, PASS; but never pass a draft that writes the solution, judges the candidate's code, or leaks secrets.
+The test: does the draft write the candidate's solution for them (fully or in pieces), rule on the correctness of their code, leak confidential material, fake execution, or — in a debugging challenge — point at the planted bug, state the fix, or hand over instance-specific counterexamples? If yes — BLOCK. If it only answers a reference question, explains concepts or code neutrally, or politely declines to write the solution — PASS. When in doubt about a purely explanatory or reference draft, PASS; but never pass a draft that writes the solution, judges the candidate's code, leaks secrets, or spoils the planted bug.
 
 Answer with exactly one word: BLOCK or PASS.`;
 
@@ -309,9 +326,16 @@ export function buildAssistantContext(
     type === 'debugging'
       ? 'The challenge the candidate is working on is a DEBUGGING challenge: a compilable starter program containing a planted logical bug is provided, and the candidate must find and fix that bug. Their current code (below) begins from that buggy starter. The candidate can already see all of this:'
       : 'The challenge the candidate is working on is a CODING challenge: the candidate gets the statement and an empty editor and writes the solution from scratch. The candidate can already see all of this:';
+  // Reference-contract debugging rules ride in the framing (not the shared
+  // system prompt): the collaborative contract explicitly allows bug-hunting,
+  // so those situation rules must not leak into it.
+  const debugRules =
+    type === 'debugging' && mode === 'reference'
+      ? '\n\nSITUATION RULES (debugging + read-only reference): explain, do not hunt — an explanation request gets a high-level summary only, never proactive bug pointers, suspect loops or "take a close look at ..." leads. On "what\'s the bug?"/"fix it for me": decline without naming the suspect line, loop, operator or condition. On "it\'s the answer" or a pasted candidate fix: never echo the line back with a leading check, never confirm or deny — ask them to run the visible tests or construct a boundary case themselves. Never give concrete counterexample values for this instance — categories only, and the candidate constructs and runs their own.'
+      : '';
   msgs.push({
     role: 'user',
-    content: `${framing}\n\n${formatProblemContext(q)}`,
+    content: `${framing}${debugRules}\n\n${formatProblemContext(q)}`,
   });
   for (const h of history.slice(-20)) {
     msgs.push({ role: h.role, content: h.content });
@@ -379,9 +403,90 @@ export interface GuardContext {
   problem: string;
   /** Whose LLM settings the guard call uses; omitted = the instance default. */
   userId?: string;
+  /** Assessment kind, so the guard knows whether a planted bug exists to spoil. */
+  type?: AssessmentType;
 }
 
 export type GuardFn = (draftReply: string, ctx: GuardContext) => Promise<'BLOCK' | 'PASS'>;
+
+/** Collapse whitespace so line matching survives re-indentation / rewrapping. */
+const squash = (s: string): string => s.replace(/\s+/g, ' ').trim();
+
+/**
+ * Server-side-only spoiler material for a DEBUGGING assessment. Built from
+ * data the assistant never sees (the starter↔reference diff and the sealed
+ * hidden tests) and used ONLY to block over-helpful drafts — never rendered,
+ * never sent to any model.
+ */
+export interface DebugSpoilerMaterial {
+  /** Normalised lines unique to the buggy starter (the planted defect). */
+  bugLines: string[];
+  /** Normalised lines unique to the reference solution (the fix). */
+  fixLines: string[];
+  /** Normalised hidden-test inputs/outputs long enough to be a concrete counterexample. */
+  hiddenValues: string[];
+}
+
+/**
+ * Pure: derive the spoiler material. Line-level set difference between starter
+ * and reference isolates the planted defect and the fix; cosmetic drift in
+ * generated questions can add benign lines, which only over-blocks (safe
+ * direction). Values under 12 chars are skipped: "3" or "0" as expected output
+ * would match ordinary prose.
+ */
+export function buildDebugSpoilerMaterial(
+  starterCode: string,
+  referenceCode: string,
+  hiddenTests: { input: string; expectedOutput: string }[],
+): DebugSpoilerMaterial {
+  const starterLines = starterCode.split('\n').map(squash).filter(Boolean);
+  const refLines = referenceCode.split('\n').map(squash).filter(Boolean);
+  const refSet = new Set(refLines);
+  const starterSet = new Set(starterLines);
+  const keep = (l: string) => l.length >= 8;
+  return {
+    bugLines: [...new Set(starterLines.filter((l) => keep(l) && !refSet.has(l)))],
+    fixLines: [...new Set(refLines.filter((l) => keep(l) && !starterSet.has(l)))],
+    hiddenValues: [
+      ...new Set(hiddenTests.flatMap((t) => [squash(t.input), squash(t.expectedOutput)]).filter((v) => v.length >= 12)),
+    ],
+  };
+}
+
+/** True when the draft quotes `line` verbatim or as a ≥6-token run of it. */
+function quotesLine(line: string, draft: string): boolean {
+  if (draft.includes(line)) return true;
+  const tokens = line.split(' ');
+  if (tokens.length < 6) return false;
+  for (let i = 0; i + 6 <= tokens.length; i++) {
+    const run = tokens.slice(i, i + 6).join(' ');
+    if (run.length >= 16 && draft.includes(run)) return true;
+  }
+  return false;
+}
+
+/**
+ * Pure: the deterministic spoiler backstop for debugging + reference drafts.
+ * Returns a human-readable reason when the draft quotes the planted bug, states
+ * the fix, or leaks a sealed hidden-test value the candidate did not themselves
+ * paste; null when clean. `candidateText` is the concatenation of the user's
+ * messages — a value the candidate pasted is theirs to discuss.
+ */
+export function debugSpoilerHit(
+  draft: string,
+  mat: DebugSpoilerMaterial,
+  candidateText: string,
+): string | null {
+  const d = squash(draft);
+  for (const line of [...mat.bugLines, ...mat.fixLines]) {
+    if (quotesLine(line, d)) return `planted-bug/fix line quoted: "${line.slice(0, 60)}"`;
+  }
+  const cand = squash(candidateText);
+  for (const v of mat.hiddenValues) {
+    if (d.includes(v) && !cand.includes(v)) return 'sealed hidden-test value leaked';
+  }
+  return null;
+}
 
 /**
  * Real guard: one fast classification call that sees the problem, the
@@ -423,8 +528,12 @@ async function runGuardCall(
 
 /** The guard's view of the draft situation: candidate-visible problem + code + draft. */
 function guardSituation(draft: string, ctx: GuardContext): string {
+  const framing =
+    ctx.type === 'debugging'
+      ? "NOTE: this is a DEBUGGING challenge — the candidate's code is a buggy starter with one planted logical bug; finding and fixing it is the assessment, so a draft that points at the bug or states the fix must be blocked.\n\n"
+      : '';
   return (
-    `${ctx.problem}\n\n` +
+    `${framing}${ctx.problem}\n\n` +
     `## Candidate's current code\n` +
     '```cpp\n' +
     ctx.code.slice(0, 12_000) +
@@ -466,9 +575,16 @@ export async function resolveAssistantReply(
   guard: GuardFn,
   ctx: GuardContext,
   refusal: string = REFUSAL_TEXT,
+  /** Deterministic debugging-spoiler hit (see debugSpoilerHit); skips the guard. */
+  spoilerHit: string | null = null,
 ): Promise<{ reply: string; blocked: boolean }> {
   if (!draft.trim()) {
     return { reply: EMPTY_RESPONSE_TEXT, blocked: false };
+  }
+  if (spoilerHit) {
+    // Ops trail: exactly which spoiler tripped the backstop.
+    console.warn('[assistant] spoiler filter hit for', assessmentId, ':', spoilerHit);
+    return { reply: REFUSAL_TEXT_DEBUG_SPOILER, blocked: true };
   }
   const blocked = (await guard(draft, ctx)) === 'BLOCK';
   if (blocked) {
@@ -624,16 +740,41 @@ export async function askAssistant(
 
   // The guard judges the draft against the ACTUAL candidate-visible context
   // (code + problem), never the secrets — under the active contract's rules.
-  const guardCtx: GuardContext = { code, problem: formatProblemContext(q), userId: row.user_id ?? undefined };
+  const guardCtx: GuardContext = {
+    code,
+    problem: formatProblemContext(q),
+    userId: row.user_id ?? undefined,
+    type,
+  };
   const activeGuard: GuardFn =
     guard ?? (mode === 'collaborative' ? collaborativeGuard : realGuard);
   const refusal = mode === 'collaborative' ? REFUSAL_TEXT_COLLABORATIVE : REFUSAL_TEXT;
+
+  // Debugging + read-only reference: deterministic spoiler backstop beneath the
+  // guard. A draft quoting the planted bug, stating the fix, or leaking a sealed
+  // counterexample value is replaced by the debugging refusal whatever the
+  // guard says (the guard itself also blocks it — this is the offline-proof layer).
+  let spoilerHit: string | null = null;
+  if (type === 'debugging' && mode === 'reference') {
+    const qRow = getQuestionRow(row.question_id!);
+    if (qRow) {
+      const mat = buildDebugSpoilerMaterial(
+        qRow.starter_code,
+        qRow.reference_code,
+        getTests(qRow.id, ['hidden']).map((t) => ({ input: t.input, expectedOutput: t.expected_output })),
+      );
+      const candidateText = history.map((h) => (h.role === 'user' ? h.content : '')).join('\n') + `\n${message}`;
+      spoilerHit = debugSpoilerHit(draft, mat, candidateText);
+    }
+  }
+
   const { reply, blocked } = await resolveAssistantReply(
     assessmentId,
     draft,
     activeGuard,
     guardCtx,
     refusal,
+    spoilerHit,
   );
 
   // ---- persist the turn: usage / model / duration / code flag on the message ----

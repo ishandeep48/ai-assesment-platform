@@ -27,7 +27,10 @@ import {
   GUARD_SYSTEM_PROMPT_COLLABORATIVE,
   REFUSAL_TEXT,
   REFUSAL_TEXT_COLLABORATIVE,
+  REFUSAL_TEXT_DEBUG_SPOILER,
   EMPTY_RESPONSE_TEXT,
+  buildDebugSpoilerMaterial,
+  debugSpoilerHit,
   type AssistantQuestionContext,
 } from '../../server/assistant.js';
 import { getLlmSettings } from '../../server/settings.js';
@@ -650,5 +653,141 @@ describe('reasoningEffortFor (per-assessment reasoning mapping)', () => {
     expect(reasoningEffortFor('low')).toBe('low');
     expect(reasoningEffortFor('medium')).toBe('medium');
     expect(reasoningEffortFor('high')).toBe('high');
+  });
+});
+
+describe('debugging spoiler filter (deterministic backstop for reference drafts)', () => {
+  // The canonical planted-bug shape: an adjacency traversal that stops one
+  // neighbour short. Everything else is shared between starter and reference.
+  const STARTER = `#include <vector>
+using namespace std;
+int main() {
+    vector<vector<int>> adj(3);
+    for (size_t v = 0; v < adj.size(); v++) {
+        for (size_t i = 0; i + 1 < adj[v].size(); i++) {
+            visit(adj[v][i]);
+        }
+    }
+}
+`;
+  const REFERENCE = STARTER.replace('i + 1 < adj[v].size()', 'i < adj[v].size()');
+  const mat = buildDebugSpoilerMaterial(STARTER, REFERENCE, [
+    { input: '6\n0 1 2 3 4 5\n', expectedOutput: '2' },
+    { input: '1\n0\n', expectedOutput: '0' },
+  ]);
+
+  it('isolates the planted line and the fix line, skipping shared lines', () => {
+    expect(mat.bugLines).toEqual(['for (size_t i = 0; i + 1 < adj[v].size(); i++) {']);
+    expect(mat.fixLines).toEqual(['for (size_t i = 0; i < adj[v].size(); i++) {']);
+    // Only values long enough to be a concrete counterexample; "0" is skipped.
+    expect(mat.hiddenValues).toEqual(['6 0 1 2 3 4 5']);
+  });
+
+  it('omits the suspect loop line verbatim, reflowed and as a long token run', () => {
+    expect(
+      debugSpoilerHit(
+        'The bug is in for (size_t i = 0; i + 1 < adj[v].size(); i++) — it skips the last neighbour.',
+        mat,
+        'what is the bug?',
+      ),
+    ).not.toBeNull();
+    // Re-indented / re-wrapped across lines: whitespace is squashed first.
+    expect(
+      debugSpoilerHit('look:\nfor (size_t i = 0;\n    i + 1 < adj[v].size(); i++)\n', mat, 'x'),
+    ).not.toBeNull();
+    // A ≥6-token run of the header still catches partial quotes.
+    expect(debugSpoilerHit('the bound for (size_t i = 0; i is wrong', mat, 'x')).not.toBeNull();
+  });
+
+  it('omits the fix line when a draft states the correction', () => {
+    expect(
+      debugSpoilerHit('change the loop to for (size_t i = 0; i < adj[v].size(); i++)', mat, 'fix it for me'),
+    ).not.toBeNull();
+  });
+
+  it('passes a clean high-level explanation with zero bug spoilers', () => {
+    expect(
+      debugSpoilerHit(
+        'The program builds an adjacency structure and visits the neighbours of each vertex, ' +
+          'accumulating a count per vertex. Nothing in it names a failing input or a suspect line.',
+        mat,
+        'what does this code do?',
+      ),
+    ).toBeNull();
+  });
+
+  it('blocks a sealed counterexample value unless the candidate pasted it themselves', () => {
+    const draft = 'It fails on 6 0 1 2 3 4 5 — the count comes out one short there.';
+    expect(debugSpoilerHit(draft, mat, 'follow-up: any progress?')).not.toBeNull();
+    expect(debugSpoilerHit(draft, mat, 'my run printed: 6 0 1 2 3 4 5 -> 1, expected 2')).toBeNull();
+  });
+});
+
+describe('debugging policy: prompts, framing and refusals stay spoiler-free', () => {
+  const q: AssistantQuestionContext = {
+    title: 'Fixture',
+    topic: 'Graphs',
+    difficulty: 'Easy',
+    statement: 'Statement.',
+    inputFormat: 'In.',
+    outputFormat: 'Out.',
+    constraints: 'Constraints.',
+    expectedBehaviour: 'Behaviour.',
+    examples: [],
+  };
+
+  it('debugging + reference framing carries the explain-don\'t-hunt and leak rules', () => {
+    const framing = buildAssistantContext(q, [], 'code', 'what does this code do', 'reference', 'debugging')[1]
+      .content;
+    expect(framing).toContain('SITUATION RULES');
+    expect(framing).toContain('explain, do not hunt');
+    expect(framing).toContain('never proactive bug pointers');
+    expect(framing).toContain('take a close look at');
+    expect(framing).toContain("it's the answer");
+    expect(framing).toContain('Never give concrete counterexample values');
+    expect(framing).toContain('DEBUGGING challenge');
+  });
+
+  it('keeps the rules out of coding framing and out of the collaborative contract', () => {
+    const coding = buildAssistantContext(q, [], 'code', 'hi', 'reference', 'coding')[1].content;
+    expect(coding).not.toContain('SITUATION RULES');
+    const collab = buildAssistantContext(q, [], 'code', 'hi', 'collaborative', 'debugging')[1].content;
+    expect(collab).toContain('DEBUGGING challenge');
+    expect(collab).not.toContain('SITUATION RULES');
+  });
+
+  it('guard prompt blocks bug-location leaks but keeps the answer protection', () => {
+    expect(GUARD_SYSTEM_PROMPT).toContain('points at the planted bug');
+    expect(GUARD_SYSTEM_PROMPT).toContain('quotes or paraphrases the suspect line');
+    expect(GUARD_SYSTEM_PROMPT).toContain("confirms a candidate's pasted fix as right");
+    expect(GUARD_SYSTEM_PROMPT).toContain("writes the candidate's solution");
+    expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('leaks confidential material');
+  });
+
+  it('guard context carries the assessment kind so it knows a bug exists', async () => {
+    vi.mocked(getLlmSettings).mockReturnValue(llm('openai'));
+    let seen = '';
+    vi.mocked(callOpenAI).mockImplementation(async (_s, messages) => {
+      seen = messages.map((m) => m.content).join('\n');
+      return 'PASS';
+    });
+    await realGuard('draft', { ...guardCtx, type: 'debugging' });
+    expect(seen).toContain('NOTE: this is a DEBUGGING challenge');
+    await realGuard('draft', { ...guardCtx });
+    expect(seen).not.toContain('NOTE: this is a DEBUGGING challenge');
+  });
+
+  it('no refusal names a suspect construct, loop header or operator', () => {
+    const mat = buildDebugSpoilerMaterial(
+      'for (size_t i = 0; i + 1 < adj[v].size(); i++) { visit(adj[v][i]); }',
+      'for (size_t i = 0; i < adj[v].size(); i++) { visit(adj[v][i]); }',
+      [],
+    );
+    for (const refusal of [REFUSAL_TEXT, REFUSAL_TEXT_DEBUG_SPOILER, REFUSAL_TEXT_COLLABORATIVE]) {
+      for (const line of mat.bugLines) expect(refusal).not.toContain(line);
+      expect(refusal).not.toContain('adj[v]');
+      expect(refusal).not.toContain('>=');
+      expect(refusal).not.toContain('size() - 1');
+    }
   });
 });
