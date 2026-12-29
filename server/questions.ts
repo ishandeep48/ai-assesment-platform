@@ -4,6 +4,7 @@ import { logEvent, newId } from './events.js';
 import { SandboxSession, normalizeOutput } from './sandbox/index.js';
 import type { GeneratedQuestionRaw } from '../shared/schemas.js';
 import type { AssessmentType, GeneratedTestCase, TestCategory } from '../shared/types.js';
+import { inlineTestBudgetIssue, materializeRawTestCase } from '../shared/generators.js';
 
 export class QuestionValidationError extends Error {
   constructor(message: string) {
@@ -97,15 +98,48 @@ export async function validateGeneratedQuestion(
     }
   }
 
+  // --- test payloads: budget check + generator expansion ---
+  // Oversized INLINE literals are rejected here, before any sandbox run or LLM
+  // retry can waste minutes on them (they are what used to blow the output
+  // ceiling and trigger multi-minute truncation retries). Generator-backed
+  // cases are expanded to literal stdin ONCE, here — legacy literal tests pass
+  // through untouched, so stored questions and fixtures keep working.
+  for (const t of [...raw.visible_test_cases, ...raw.hidden_test_cases]) {
+    const issue = inlineTestBudgetIssue(t.input);
+    if (issue) throw new QuestionValidationError(issue);
+  }
+  interface MaterializedTest {
+    kind: 'visible' | 'hidden';
+    category: TestCategory;
+    input: string;
+    expected_output: string;
+  }
+  const materializeList = (
+    kind: 'visible' | 'hidden',
+    cases: GeneratedQuestionRaw['visible_test_cases'],
+  ): MaterializedTest[] =>
+    cases.map((t) => {
+      const { input, expected_output } = materializeRawTestCase(t);
+      return { kind, category: (t.category ?? 'normal') as TestCategory, input, expected_output };
+    });
+  let visibleTests: MaterializedTest[];
+  let hiddenTests: MaterializedTest[];
+  try {
+    visibleTests = materializeList('visible', raw.visible_test_cases);
+    hiddenTests = materializeList('hidden', raw.hidden_test_cases);
+  } catch (e) {
+    throw new QuestionValidationError(
+      `Generator-backed test rejected — ${e instanceof Error ? e.message : String(e)}`,
+    );
+  }
+  const allTests: MaterializedTest[] = [...visibleTests, ...hiddenTests];
+  const generatorBacked = [...raw.visible_test_cases, ...raw.hidden_test_cases].filter(
+    (t) => t.generator != null,
+  ).length;
+
   // --- reference: must compile and run cleanly on every test; it is the oracle ---
   // Runs BEFORE the starter check so the debugging-hook verification below uses
   // the reference's actual outputs, not the model's (often mis-computed) claims.
-  type RawTest = GeneratedQuestionRaw['visible_test_cases'][number];
-  const allTests: { kind: 'visible' | 'hidden'; t: RawTest }[] = [
-    ...raw.visible_test_cases.map((t) => ({ kind: 'visible' as const, t })),
-    ...raw.hidden_test_cases.map((t) => ({ kind: 'hidden' as const, t })),
-  ];
-
   const refSession = await SandboxSession.create(raw.reference_solution);
   const refRuntimes: number[] = [];
   const repairs: { kind: 'visible' | 'hidden'; testNumber: number; input: string; claimed: string; actual: string }[] = [];
@@ -116,14 +150,14 @@ export async function validateGeneratedQuestion(
         `Reference solution does not compile — question rejected:\n${compile.output.slice(0, 800)}`,
       );
     }
-    for (const { kind, t } of allTests) {
-      const testNumber = allTests.findIndex((x) => x.t === t) + 1;
+    for (let i = 0; i < allTests.length; i++) {
+      const t = allTests[i];
       const run = await refSession.run(t.input, RUN_LIMITS);
       if (run.runtimeMs != null) refRuntimes.push(run.runtimeMs);
       if (run.exitCode !== 0 || run.timedOut || run.error) {
         // The reference itself is broken — no ground truth available, reject.
         throw new QuestionValidationError(
-          `Reference solution fails ${kind} test #${testNumber} for input ` +
+          `Reference solution fails ${t.kind} test #${i + 1} for input ` +
             `${JSON.stringify(t.input.slice(0, 80))}: runtime error ` +
             `${run.error ?? (run.timedOut ? 'timeout' : `exit ${run.exitCode}`)}. Fix the reference solution.`,
         );
@@ -134,8 +168,8 @@ export async function validateGeneratedQuestion(
         // LLM-computed expectations are unreliable — repair the claim (visible AND
         // hidden) instead of rejecting, and log every replacement for review.
         repairs.push({
-          kind,
-          testNumber,
+          kind: t.kind,
+          testNumber: i + 1,
           input: t.input.slice(0, 80),
           claimed: t.expected_output.slice(0, 80),
           actual: run.stdout.slice(0, 80),
@@ -145,6 +179,13 @@ export async function validateGeneratedQuestion(
     }
   } finally {
     await refSession.dispose();
+  }
+
+  if (generatorBacked > 0) {
+    logEvent(assessmentId, 'tests_materialized', {
+      count: generatorBacked,
+      note: 'Generator-backed test specs expanded to literal stdin before validation (large tests never inline element lists).',
+    });
   }
 
   if (repairs.length > 0) {
@@ -168,14 +209,14 @@ export async function validateGeneratedQuestion(
           `Starter code does not compile (bugs must be logical, not syntactic):\n${compile.output.slice(0, 800)}`,
         );
       }
-      const visibleTests: GeneratedTestCase[] = raw.visible_test_cases.map((t) => ({
+      const starterVisible: GeneratedTestCase[] = visibleTests.map((t) => ({
         input: t.input,
         expectedOutput: t.expected_output,
-        category: (t.category ?? 'normal') as TestCategory,
+        category: t.category,
       }));
       let starterFailures = 0;
       let visibleTestNumber = 0;
-      for (const t of visibleTests) {
+      for (const t of starterVisible) {
         visibleTestNumber++;
         const run = await starterSession.run(t.input, RUN_LIMITS);
         if (run.timedOut || run.error) {
@@ -241,11 +282,11 @@ export async function validateGeneratedQuestion(
     'INSERT INTO tests (question_id, kind, category, input, expected_output, ord) VALUES (?, ?, ?, ?, ?, ?)',
   );
   let ord = 0;
-  for (const t of raw.visible_test_cases) {
-    insertTest.run(questionId, 'visible', (t.category ?? 'normal') as TestCategory, t.input, t.expected_output, ord++);
+  for (const t of visibleTests) {
+    insertTest.run(questionId, 'visible', t.category, t.input, t.expected_output, ord++);
   }
-  for (const t of raw.hidden_test_cases) {
-    insertTest.run(questionId, 'hidden', (t.category ?? 'normal') as TestCategory, t.input, t.expected_output, ord++);
+  for (const t of hiddenTests) {
+    insertTest.run(questionId, 'hidden', t.category, t.input, t.expected_output, ord++);
   }
 
   return { questionId, contentHash, referenceMedianMs: median };

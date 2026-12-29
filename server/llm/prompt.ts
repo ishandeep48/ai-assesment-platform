@@ -115,7 +115,8 @@ HARD RULES (violations make the question unusable):
 6. hidden_test_cases must include a spread of categories: "boundary", "empty" (minimum/empty input where permitted), "duplicates", "large", "negative" (negative numbers where applicable), "random". Omit categories that genuinely do not apply to the problem.
 7. The problem must be solvable from the statement alone by a competent C++ programmer — do not rely on unstated conventions.
 8. Prefer practical tasks over academic puzzles.
-9. Do not repeat the problem patterns listed under "do not repeat".`;
+9. Do not repeat the problem patterns listed under "do not repeat".
+10. TEST SIZE BUDGET (strict — violations truncate or reject the question): every literal "input" must stay under 2000 characters (small, hand-checkable cases only). A test case may instead carry a "generator" spec INSTEAD of "input" for large inputs: {"gen":"repeat","line":"<one line>","count":N,"prefix":"..."}, {"gen":"seq","from":A,"to":B,"sep":" "|"\n","prefix":"..."} or {"gen":"random","seed":S,"count":N,"min":A,"max":B,"sep":...,"prefix":"..."}. The harness expands it deterministically before validation, so the "large" hidden test (up to ~100k elements) MUST be generator-backed — never an inlined element list. Your expected_output may be a best guess: the executed reference solution is the oracle and repairs it.`;
 
 export const SYSTEM_PROMPT_DEBUGGING = `You are an expert C++ problem setter for an AI-assisted debugging assessment platform.
 You produce ONE debugging challenge as a single JSON object and NOTHING else (no markdown fences, no commentary before or after).
@@ -136,6 +137,8 @@ The JSON object must have exactly these fields:
   "visible_test_cases": [ {"input": string, "expected_output": string} ],
   "hidden_test_cases": [ {"input": string, "expected_output": string, "category": string} ],
   "bug_explanations": [ {"description": string, "fix": string} ],
+  // Test cases: EXACTLY one of "input" (small literal, <2000 chars) or
+  // "generator" (large tests) — see HARD RULE 13 below.
   "difficulty": "Easy" | "Medium" | "Hard",
   "topic": string,
   "expected_time_complexity": string,       // e.g. "O(n)"
@@ -154,7 +157,8 @@ HARD RULES (violations make the question unusable):
 9. hidden_test_cases must include a spread of categories: "boundary", "empty" (minimum/empty input where permitted), "duplicates", "large", "negative" (negative numbers where applicable), "random". Omit categories that genuinely do not apply to the problem.
 10. bug_explanations must describe each bug and its fix conceptually (this is revealed to the candidate only AFTER the assessment).
 11. The starter code must not contain comments marking the bug or hinting the fix.
-12. Do not repeat the problem patterns listed under "do not repeat".`;
+12. Do not repeat the problem patterns listed under "do not repeat".
+13. TEST SIZE BUDGET (strict — violations truncate or reject the question): every literal "input" must stay under 2000 characters (small, hand-checkable cases only). A test case may instead carry a "generator" spec INSTEAD of "input" for large inputs: {"gen":"repeat","line":"<one line>","count":N,"prefix":"..."}, {"gen":"seq","from":A,"to":B,"sep":" "|"\n","prefix":"..."} or {"gen":"random","seed":S,"count":N,"min":A,"max":B,"sep":...,"prefix":"..."}. The harness expands it deterministically before validation, so the "large" hidden test (up to ~100k elements) MUST be generator-backed — never an inlined element list. Your expected_output may be a best guess: the executed reference solution is the oracle and repairs it.`;
 
 export function buildMessages(
   config: AssessmentConfig,
@@ -185,7 +189,8 @@ export function buildMessages(
 ${blueprintBlock}
 Difficulty calibration: ${guide}
 
-The program contract: read from stdin exactly as described by input_format, write to stdout exactly as described by output_format. Keep constraints modest so tests are small and fast (the "large" hidden test may be up to ~100k elements but must still run in well under 2 seconds with the reference solution).
+The program contract: read from stdin exactly as described by input_format, write to stdout exactly as described by output_format.
+Test size budget (STRICT): every literal "input" under 2000 characters; the "large" hidden test (up to ~100k elements) MUST be a generator spec — {"gen":"repeat","line":...,"count":N}, {"gen":"seq","from":A,"to":B}, or {"gen":"random","seed":S,"count":N,"min":A,"max":B} with an optional "prefix"/"suffix" for framing lines — the harness expands it deterministically; never inline a 100k-element string (it exceeds the output token ceiling and truncates the question). The generated test must still run in well under 2 seconds with the reference solution.
 
 do not repeat: ${recentTitles.length > 0 ? recentTitles.join(' | ') : '(none — pick any fresh problem within the topic)'}`;
 

@@ -164,6 +164,20 @@ describe('budgetedChat', () => {
     expect(sentBody(fn).max_tokens).toBe(OPERATION_BUDGETS.aiAssistant.outputTokens);
   });
 
+  it('caps question generation at the tight output budget (large tests are generator-backed)', async () => {
+    const fn = mockFetch(chatResponse('hi'));
+    await budgetedChat({
+      operation: 'questionGeneration',
+      settings,
+      messages: [{ role: 'user', content: 'gen' }],
+      jsonMode: true,
+      pinnedIndices: [0],
+    });
+    // operation budget 8192, settings.maxTokens 32768 -> 8192, never 32768
+    expect(sentBody(fn).max_tokens).toBe(OPERATION_BUDGETS.questionGeneration.outputTokens);
+    expect(OPERATION_BUDGETS.questionGeneration.outputTokens).toBe(8_192);
+  });
+
   it('sends max_tokens = min(outputTokensOverride, settings.maxTokens) when overridden', async () => {
     // this is the seam the per-assessment aiMaxOutputTokens setting flows through
     const fn = mockFetch(chatResponse('hi'));

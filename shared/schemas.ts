@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { DEFAULT_CONFIG, DEFAULT_LLM_SETTINGS } from './types.js';
+import { MAX_GENERATOR_COUNT } from './generators.js';
 
 const testCategorySchema = z.enum([
   'normal',
@@ -11,11 +12,56 @@ const testCategorySchema = z.enum([
   'random',
 ]);
 
-export const generatedTestCaseSchema = z.object({
-  input: z.string(),
-  expected_output: z.string(),
-  category: testCategorySchema.optional().default('normal'),
-});
+/**
+ * Compact generator specs for LARGE test inputs — the harness expands them
+ * deterministically (shared/generators.ts) so a 100k-element test never costs
+ * LLM output tokens. `prefix`/`suffix` carry the framing lines (e.g. the `n`
+ * header) around the generated body.
+ */
+export const testGeneratorSchema = z.union([
+  z.object({
+    gen: z.literal('repeat'),
+    line: z.string().min(1).max(200),
+    count: z.number().int().min(1).max(MAX_GENERATOR_COUNT),
+    prefix: z.string().max(200).optional(),
+    suffix: z.string().max(200).optional(),
+  }),
+  z.object({
+    gen: z.literal('seq'),
+    from: z.number().int(),
+    to: z.number().int(),
+    sep: z.enum([' ', '\n']).optional(),
+    prefix: z.string().max(200).optional(),
+    suffix: z.string().max(200).optional(),
+  }),
+  z.object({
+    gen: z.literal('random'),
+    seed: z.number().int(),
+    count: z.number().int().min(1).max(MAX_GENERATOR_COUNT),
+    min: z.number().int(),
+    max: z.number().int(),
+    sep: z.enum([' ', '\n']).optional(),
+    prefix: z.string().max(200).optional(),
+    suffix: z.string().max(200).optional(),
+  }),
+]);
+
+/**
+ * A generated test case: EXACTLY one of `input` (small literal, ≤ 2000 chars,
+ * enforced in validateGeneratedQuestion) or `generator` (large tests). Legacy
+ * and literal-only payloads keep working unchanged.
+ */
+export const generatedTestCaseSchema = z
+  .object({
+    input: z.string().optional(),
+    generator: testGeneratorSchema.optional(),
+    expected_output: z.string(),
+    category: testCategorySchema.optional().default('normal'),
+  })
+  .refine((t) => (t.input == null) !== (t.generator == null), {
+    message:
+      'each test case must carry exactly one of "input" (small literal) or "generator" (large tests)',
+  });
 
 /**
  * Strict schema for the question JSON produced by the LLM. The base shape is a

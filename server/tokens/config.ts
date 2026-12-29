@@ -24,17 +24,19 @@ export interface OperationBudget {
 /**
  * Per-operation budgets.
  *
- * NOTE — `questionGeneration.outputTokens` intentionally deviates from the
- * 2,500 in the design table. A generated question is a strict-JSON document
- * (buggy starter + reference solution + visible AND hidden tests, including
- * "large" inputs): the verified fixtures serialise to ~1.8k–14.7k output
- * tokens. A 2,500 ceiling would truncate the JSON mid-document and break
- * generation. The ceiling is kept high and is configurable here if you ever
- * want to lower it (truncation is then detected, not silently accepted).
+ * NOTE — `questionGeneration.outputTokens` was 32,768 while "large" hidden
+ * tests were inlined as literal element strings: a 100k-element input alone
+ * serialised to ~15-30k output tokens, and a runaway generation could burn
+ * minutes at that ceiling before truncation was detected. Large tests are now
+ * generator-backed (shared/generators.ts) and inline literals are capped at
+ * 2,000 chars, so a complete question JSON is compact: 8,192 is a tight,
+ * realistic ceiling with headroom for the reference solution and ten small
+ * tests. Truncation beyond it is detected and answered with a targeted
+ * size-budget correction, not a blind retry.
  */
 export const OPERATION_BUDGETS: Record<OperationId, OperationBudget> = {
   aiAssistant: { inputTokens: 9_000, outputTokens: 2_500 },
-  questionGeneration: { inputTokens: 4_000, outputTokens: 32_768 },
+  questionGeneration: { inputTokens: 4_000, outputTokens: 8_192 },
 };
 
 /** Fallback input budget for an operation with no specific entry. */

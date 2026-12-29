@@ -15,8 +15,6 @@ import type { AssessmentType, Difficulty } from '../../shared/types.js';
  * coding variant is clean: empty editor, write from scratch.
  */
 
-const repeatLine = (line: string, n: number) => line.repeat(n);
-
 /** Fields identical for both assessment types, per difficulty. */
 const BASE: Record<
   Difficulty,
@@ -60,7 +58,13 @@ int main() {
       { input: '0\n', expected_output: '0', category: 'empty' },
       { input: '6\n2 2 2 2 2 2\n', expected_output: '6', category: 'duplicates' },
       { input: '4\n-5 -1 0 0\n', expected_output: '0', category: 'negative' },
-      { input: '10000\n' + repeatLine('1\n', 10000), expected_output: '10000', category: 'large' },
+      // Generator-backed "large" test: the harness expands it to the same
+      // 10001-line literal the old fixture inlined — no 10k-element JSON cost.
+      {
+        generator: { gen: 'repeat', line: '1\n', count: 10000, prefix: '10000\n' },
+        expected_output: '10000',
+        category: 'large',
+      },
       { input: '10\n7 -3 12 0 -8 5 0 0 1 -1\n', expected_output: '4', category: 'random' },
     ],
     difficulty: 'Easy',
@@ -111,7 +115,13 @@ int main() {
       { input: 'abcab\n', expected_output: 'c', category: 'duplicates' },
       { input: 'aAbBcC\n', expected_output: 'a', category: 'random' },
       {
-        input: 'abcdefghijklmnopqrstuvwxyz' + repeatLine('a', 49974) + '\n',
+        generator: {
+          gen: 'repeat',
+          line: 'a',
+          count: 49974,
+          prefix: 'abcdefghijklmnopqrstuvwxyz',
+          suffix: '\n',
+        },
         expected_output: 'b',
         category: 'large',
       },
@@ -171,7 +181,11 @@ int main() {
       { input: '0 3\n', expected_output: '0', category: 'empty' },
       { input: '4 2\n1 1 1 1\n', expected_output: '3', category: 'duplicates' },
       { input: '5 -1\n-1 -2 -3 -4 -5\n', expected_output: '1', category: 'negative' },
-      { input: '1000 500\n' + repeatLine('1\n', 1000), expected_output: '501', category: 'large' },
+      {
+        generator: { gen: 'repeat', line: '1\n', count: 1000, prefix: '1000 500\n' },
+        expected_output: '501',
+        category: 'large',
+      },
       { input: '7 4\n2 -1 2 1 -1 2 3\n', expected_output: '3', category: 'random' },
     ],
     difficulty: 'Hard',

@@ -29,6 +29,8 @@ export interface BudgetedResult {
   truncated: boolean;
   reduced: boolean;
   summarised: boolean;
+  /** Provider stop reason ("length"/"max_tokens" when truncated); null when absent. */
+  finishReason: string | null;
 }
 
 /**
@@ -103,6 +105,7 @@ export async function budgetedChat(opts: BudgetedCallOptions): Promise<BudgetedR
     truncated: result.truncated,
     reduced: fit.reduced,
     summarised: fit.summarised,
+    finishReason: result.finishReason,
   };
 }
 

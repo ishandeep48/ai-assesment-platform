@@ -3,6 +3,8 @@ import { blueprintSchema } from '../../shared/schemas.js';
 import {
   buildMessages,
   buildIdeationMessages,
+  SYSTEM_PROMPT_CODING,
+  SYSTEM_PROMPT_DEBUGGING,
   SYSTEM_PROMPT_IDEATION_CODING,
 } from '../../server/llm/prompt.js';
 import { stubQuestion } from '../../server/llm/stub.js';
@@ -123,6 +125,18 @@ describe('generation prompt (stage 2) embeds the blueprint', () => {
     const msgs = buildMessages(config, 'Arrays', []);
     expect(msgs[1].content).not.toContain('REALIZE EXACTLY THIS CONCEPT');
   });
+
+  it('states the test-size budget and generator specs in both system prompts', () => {
+    for (const p of [SYSTEM_PROMPT_CODING, SYSTEM_PROMPT_DEBUGGING]) {
+      expect(p).toContain('TEST SIZE BUDGET');
+      expect(p).toContain('2000');
+      expect(p).toContain('"generator"');
+      expect(p).toContain('"gen":"repeat"');
+    }
+    const user = buildMessages(config, 'Arrays', [], blueprint)[1].content;
+    expect(user).toContain('"gen":"repeat"');
+    expect(user).toContain('2000');
+  });
 });
 
 describe('type-aware generation prompts', () => {
@@ -230,38 +244,69 @@ describe('generateQuestion state machine', () => {
 });
 
 describe('generateQuestion — truncation & malformed JSON', () => {
-  // Ideation always succeeds; every generation response is the given content with
-  // the given finish_reason. Lets us exercise the output-management paths.
-  function stubGenerationResponses(generationContent: string, finishReason: string) {
+  // Ideation always succeeds; generation responses follow the given sequence
+  // with the given finish_reason. Request bodies are captured so the tests can
+  // assert the correction message sent after a truncation.
+  function mockGenerationSequence(responses: { content: string; finish_reason: string }[]) {
+    const bodies: string[] = [];
     callCount = 0;
     vi.stubGlobal(
       'fetch',
-      vi.fn(async () => {
-        const first = callCount === 0;
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        bodies.push(String(init?.body));
+        const r = responses[Math.min(callCount, responses.length - 1)];
         callCount++;
-        const content = first ? JSON.stringify(blueprint) : generationContent;
         return new Response(
           JSON.stringify({
-            choices: [{ message: { content }, finish_reason: first ? 'stop' : finishReason }],
+            choices: [{ message: { content: r.content }, finish_reason: r.finish_reason }],
           }),
           { status: 200, headers: { 'Content-Type': 'application/json' } },
         );
       }),
     );
+    return bodies;
   }
 
-  it('discards truncated question JSON instead of accepting incomplete JSON', async () => {
-    stubGenerationResponses('{"title": "Trunc', 'length');
+  it('fails fast after ONE size-budget correction; truncated JSON is never accepted', async () => {
+    const bodies = mockGenerationSequence([
+      { content: JSON.stringify(blueprint), finish_reason: 'stop' },
+      { content: '{"title": "Trunc', finish_reason: 'length' },
+      { content: '{"title": "Trunc', finish_reason: 'length' },
+    ]);
     const validate = vi.fn(async () => {});
-    await expect(generateQuestion(config, [], validate, () => {})).rejects.toThrow(
-      /failed after 3 attempts/i,
-    );
+    await expect(generateQuestion(config, [], validate, () => {})).rejects.toThrow(/token ceiling/);
     // The truncated JSON was never parsed, accepted, or validated.
     expect(validate).not.toHaveBeenCalled();
+    // ideation + generation#1 (truncated) + ONE correction retry, then fail fast —
+    // never another blind loop over the bloated prompt.
+    expect(callCount).toBe(3);
+    const lastGen = JSON.parse(bodies[2]) as { messages: { role: string; content: string }[] };
+    const correction = lastGen.messages[lastGen.messages.length - 1]!.content;
+    expect(correction).toContain('Do NOT repeat');
+    expect(correction).toContain('generator');
+    expect(correction).toContain('2000');
+  });
+
+  it('recovers from a truncation after the size-budget correction and completes', async () => {
+    mockGenerationSequence([
+      { content: JSON.stringify(blueprint), finish_reason: 'stop' },
+      { content: '{"title": "Trunc', finish_reason: 'length' },
+      { content: JSON.stringify(stubQuestion('Easy')), finish_reason: 'stop' },
+    ]);
+    const validate = vi.fn(async () => {});
+    const outcome = await generateQuestion(config, [], validate, () => {});
+    expect(outcome.attempts).toBe(2);
+    expect(validate).toHaveBeenCalledTimes(1);
+    expect(callCount).toBe(3);
   });
 
   it('retries on malformed (non-JSON) generation output rather than crashing', async () => {
-    stubGenerationResponses('sorry, I cannot produce that right now', 'stop');
+    mockGenerationSequence([
+      { content: JSON.stringify(blueprint), finish_reason: 'stop' },
+      { content: 'sorry, I cannot produce that right now', finish_reason: 'stop' },
+      { content: 'sorry, I cannot produce that right now', finish_reason: 'stop' },
+      { content: 'sorry, I cannot produce that right now', finish_reason: 'stop' },
+    ]);
     const validate = vi.fn(async () => {});
     await expect(generateQuestion(config, [], validate, () => {})).rejects.toThrow(
       /failed after 3 attempts/i,

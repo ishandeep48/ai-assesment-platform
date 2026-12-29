@@ -9,8 +9,9 @@ import type { AssessmentConfig, GenerationProgress } from '../../shared/types.js
 import { getLlmSettings } from '../settings.js';
 import { buildMessages, buildIdeationMessages, ALL_TOPICS } from './prompt.js';
 import { extractJson, LlmError, type ChatMessage } from './providers.js';
-import { budgetedChat } from '../tokens/index.js';
+import { budgetedChat, type BudgetedResult } from '../tokens/index.js';
 import { stubQuestion } from './stub.js';
+import { MAX_INLINE_TEST_CHARS } from '../../shared/generators.js';
 
 export class GenerationError extends Error {
   constructor(
@@ -36,6 +37,49 @@ export type ProgressReport = (patch: Partial<GenerationProgress>) => void;
 
 const MAX_ATTEMPTS = 3; // fix-loop iterations (stage 2 -> stage 3)
 const IDEATION_ATTEMPTS = 2; // blueprint retries
+// Truncation gets ONE targeted size-budget correction, then fails fast: blindly
+// re-running the error-feedback loop on a bloated prompt burns minutes per retry.
+const MAX_TRUNCATION_CORRECTIONS = 1;
+
+/** Ops-trail telemetry: one structured line per stage/attempt (see the task of
+ *  measuring where generation time and tokens actually go). */
+function logTelemetry(entry: Record<string, unknown>): void {
+  console.info('[generation-telemetry]', JSON.stringify(entry));
+}
+
+function stageTelemetry(
+  stage: string,
+  attempt: number,
+  r: BudgetedResult | null,
+  messages: ChatMessage[],
+  detail?: string,
+): void {
+  logTelemetry({
+    stage,
+    attempt,
+    finish_reason: r?.finishReason ?? null,
+    prompt_tokens: r?.usage.actualInputTokens ?? null,
+    completion_tokens: r?.usage.actualOutputTokens ?? null,
+    estimated_prompt_tokens: r?.usage.estimatedInputTokens ?? null,
+    duration_ms: r?.usage.durationMs ?? null,
+    max_input_chars: messages.reduce((m, msg) => Math.max(m, msg.content.length), 0),
+    truncated: r?.truncated ?? null,
+    ...(detail ? { detail } : {}),
+  });
+}
+
+/** The targeted correction sent after a truncation: shrink the size budget, don't repeat. */
+function testSizeBudgetCorrection(): string {
+  return (
+    'Your previous response was cut off mid-JSON at the output token ceiling. Do NOT repeat it — ' +
+    `shrink the test-size budget instead: every literal "input" must stay under ${MAX_INLINE_TEST_CHARS} ` +
+    'characters, and any test with tens of thousands of elements MUST carry a "generator" spec ' +
+    '({"gen":"repeat","line":...,"count":N} / {"gen":"seq","from":A,"to":B} / ' +
+    '{"gen":"random","seed":S,"count":N,"min":A,"max":B}) instead of a literal input; the harness ' +
+    'expands it deterministically. Keep the statement and code complete but concise, and return ONE ' +
+    'complete JSON object with no markdown fences or commentary.'
+  );
+}
 
 export function pickTopic(config: AssessmentConfig): string {
   if (config.topic && config.topic !== 'mixed') return config.topic;
@@ -132,18 +176,19 @@ export async function generateQuestion(
   for (let i = 1; i <= IDEATION_ATTEMPTS && !blueprint; i++) {
     throwIfAborted();
     let text: string;
+    let ir: BudgetedResult | null = null;
     try {
-      text = (
-        await budgetedChat({
-          operation: 'questionGeneration',
-          settings,
-          messages: ideationMessages,
-          jsonMode: true,
-          pinnedIndices: ideationMessages.map((_, idx) => idx),
-          signal,
-        })
-      ).text;
+      ir = await budgetedChat({
+        operation: 'questionGeneration',
+        settings,
+        messages: ideationMessages,
+        jsonMode: true,
+        pinnedIndices: ideationMessages.map((_, idx) => idx),
+        signal,
+      });
+      text = ir.text;
     } catch (e) {
+      stageTelemetry('stage1-ideation', i, null, ideationMessages, 'error');
       if (nonRetryable(e)) {
         report({ phase: 'failed', ideation: 'failed' });
         throw new GenerationError(e.message, details);
@@ -155,6 +200,7 @@ export async function generateQuestion(
       });
       continue;
     }
+    stageTelemetry('stage1-ideation', i, ir, ideationMessages);
     try {
       const parsed = blueprintSchema.parse(JSON.parse(extractJson(text)));
       // Debugging blueprints must name the planted bug; coding ones must not need it.
@@ -163,6 +209,7 @@ export async function generateQuestion(
       }
       blueprint = parsed;
     } catch (e) {
+      logTelemetry({ stage: 'stage1-ideation', attempt: i, accepted: false, detail: 'invalid blueprint' });
       details.push(`ideation attempt ${i}: invalid blueprint — ${schemaIssue(e, text)}`);
       if (i === IDEATION_ATTEMPTS) break;
       ideationMessages.push({ role: 'assistant', content: text.slice(0, 1500) });
@@ -181,6 +228,8 @@ export async function generateQuestion(
   // ================= Stage 2 <-> 3 — generate + validate loop =================
   const messages: ChatMessage[] = buildMessages(config, topic, recentTitles, blueprint);
   let attempts = 0;
+  let truncationCorrections = 0;
+  let truncatedFail = false;
 
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     attempts = attempt;
@@ -196,8 +245,9 @@ export async function generateQuestion(
     // ---- Stage 2: generation ----
     let text: string;
     let truncated = false;
+    let gr: BudgetedResult | null = null;
     try {
-      const r = await budgetedChat({
+      gr = await budgetedChat({
         operation: 'questionGeneration',
         settings,
         messages,
@@ -205,9 +255,10 @@ export async function generateQuestion(
         pinnedIndices: messages.map((_, idx) => idx),
         signal,
       });
-      text = r.text;
-      truncated = r.truncated;
+      text = gr.text;
+      truncated = gr.truncated;
     } catch (e) {
+      stageTelemetry('stage2-generation', attempt, null, messages, 'error');
       if (nonRetryable(e)) {
         report({ phase: 'failed', generating: 'failed' });
         throw new GenerationError(e.message, details);
@@ -219,19 +270,22 @@ export async function generateQuestion(
       });
       continue;
     }
+    stageTelemetry('stage2-generation', attempt, gr, messages, truncated ? 'truncated' : undefined);
 
     if (truncated) {
       // Output hit the max_tokens ceiling — the JSON is incomplete. Never accept it.
-      details.push(`attempt ${attempt}: output truncated at the token ceiling; incomplete JSON discarded.`);
-      if (attempt === MAX_ATTEMPTS) break;
+      details.push(
+        `attempt ${attempt}: output truncated at the token ceiling (finish_reason=${gr?.finishReason ?? 'length'}); incomplete JSON discarded.`,
+      );
+      // One targeted size-budget correction (shrink the test-size constraint),
+      // then fail fast — never another blind loop over a bloated prompt.
+      if (truncationCorrections >= MAX_TRUNCATION_CORRECTIONS) {
+        truncatedFail = true;
+        break;
+      }
+      truncationCorrections++;
       messages.push({ role: 'assistant', content: text.slice(0, 2000) });
-      messages.push({
-        role: 'user',
-        content:
-          'Your previous response was cut off mid-JSON because it exceeded the output token ' +
-          'limit. Produce a COMPLETE but more concise JSON object (shorter statement, smaller ' +
-          'test inputs) that fits within the limit, with no markdown fences or commentary.',
-      });
+      messages.push({ role: 'user', content: testSizeBudgetCorrection() });
       continue;
     }
 
@@ -254,8 +308,15 @@ export async function generateQuestion(
     // validation stage shows a spinner from here on.
     throwIfAborted();
     report({ phase: 'validating', generating: 'done', validating: 'running' });
+    const v0 = Date.now();
     try {
       await validate(raw);
+      logTelemetry({ stage: 'stage3-validation', attempt, accepted: true, duration_ms: Date.now() - v0 });
+      logTelemetry({
+        stage: 'pipeline-done',
+        attempt: attempts,
+        total_ms: Date.now() - startedAt,
+      });
       report({ phase: 'done', generating: 'done', validating: 'done' });
       return {
         raw,
@@ -265,6 +326,13 @@ export async function generateQuestion(
       };
     } catch (e) {
       const issue = e instanceof Error ? e.message : String(e);
+      logTelemetry({
+        stage: 'stage3-validation',
+        attempt,
+        accepted: false,
+        duration_ms: Date.now() - v0,
+        detail: issue.slice(0, 200),
+      });
       details.push(`attempt ${attempt}: question rejected — ${issue}`);
       if (attempt === MAX_ATTEMPTS) break;
       report({ phase: 'fixing', validating: 'fixing' });
@@ -281,5 +349,19 @@ export async function generateQuestion(
   }
 
   report({ phase: 'failed' });
+  logTelemetry({
+    stage: 'pipeline-failed',
+    attempt: attempts,
+    total_ms: Date.now() - startedAt,
+    detail: truncatedFail ? 'truncated at the token ceiling' : 'attempts exhausted',
+  });
+  if (truncatedFail) {
+    throw new GenerationError(
+      'Question generation failed: the output kept truncating at the token ceiling — the test-size ' +
+        `budget was not respected (inline inputs <= ${MAX_INLINE_TEST_CHARS} chars; large tests via ` +
+        'generator specs).',
+      details,
+    );
+  }
   throw new GenerationError(`Question generation failed after ${MAX_ATTEMPTS} attempts.`, details);
 }
