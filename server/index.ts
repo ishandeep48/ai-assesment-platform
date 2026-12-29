@@ -518,12 +518,52 @@ app.get(
 
 // --- static frontend -----------------------------------------------------------
 
+// Unknown API paths are API errors, not SPA navigations: JSON 404 instead of
+// the index.html the SPA fallback would serve.
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+
 const distDir = path.join(process.cwd(), 'web', 'dist');
 if (fs.existsSync(distDir)) {
   app.use(express.static(distDir));
   app.get('*', (_req, res) => {
     res.sendFile(path.join(distDir, 'index.html'));
   });
+} else {
+  // No client bundle: standalone HTML error pages instead of express defaults.
+  app.use((req, res) => {
+    if (req.path.startsWith('/api')) {
+      res.status(404).json({ error: 'Not found' });
+      return;
+    }
+    res.status(404).type('html').send(htmlErrorPage(404, 'Page not found'));
+  });
+}
+
+/** Minimal standalone HTML error page (system-wide 404/500 when the SPA can't answer). */
+function htmlErrorPage(status: number, message: string): string {
+  const safe = message.replace(/[<>&]/g, (c) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' })[c] as string);
+  return `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>${status} — ${safe}</title>
+<style>
+  body { margin:0; min-height:100dvh; display:flex; align-items:center; justify-content:center;
+         background:#14181f; color:#e7eaf0; font:14px/1.5 system-ui, sans-serif; }
+  .card { max-width:520px; margin:16px; padding:32px 24px; text-align:center;
+          background:#1a1f29; border:1px solid #2e3542; border-radius:10px; }
+  .code { font-size:44px; font-weight:700; color:#d49b4b; }
+  h1 { font-size:19px; margin:8px 0; }
+  p { color:#a2abba; margin:0 0 16px; }
+  a { color:#d49b4b; }
+</style></head>
+<body><div class="card">
+  <div class="code">${status}</div>
+  <h1>${safe}</h1>
+  <p>The AI-Assisted Assessment Platform hit an error while handling this request.</p>
+  <a href="/app">Go to dashboard</a>
+</div></body></html>`;
 }
 
 // --- error handling ---------------------------------------------------------------
@@ -531,10 +571,17 @@ if (fs.existsSync(distDir)) {
 app.use(
   (
     err: Error,
-    _req: express.Request,
+    req: express.Request,
     res: express.Response,
     _next: express.NextFunction,
   ) => {
+    // Browser navigations get the system-wide HTML 500 page; API callers get JSON.
+    const wantsHtml =
+      !req.path.startsWith('/api') && (req.headers.accept ?? '').includes('text/html');
+    if (wantsHtml) {
+      res.status(500).type('html').send(htmlErrorPage(500, err.message || 'Internal server error'));
+      return;
+    }
     if (err instanceof SandboxUnavailableError) {
       res.status(503).json({ error: err.message, instructions: err.instructions });
       return;

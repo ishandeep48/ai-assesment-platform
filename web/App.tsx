@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { ThemeToggle, SandboxChip } from './chrome';
 import { AuthProvider, useAuth } from './auth';
+import { ErrorBoundary, NotFoundPage } from './pages/ErrorPages';
 import type { VisibleTestResult } from '@shared/types';
 import Dashboard from './pages/Dashboard';
 import Landing from './pages/Landing';
@@ -279,6 +280,7 @@ export default function App() {
       <a className="skip-link" href="#main-content">
         Skip to content
       </a>
+      <ErrorBoundary>
       <Routes>
         <Route path="/" element={<Landing />} />
         <Route path="/login" element={<Login />} />
@@ -354,8 +356,9 @@ export default function App() {
         <Route path="/settings" element={<Legacy section="settings" />} />
         <Route path="/assessment/:id" element={<Legacy section="assessment" />} />
         <Route path="/results/:id" element={<Legacy section="results" />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
+        <Route path="*" element={<NotFoundPage />} />
       </Routes>
+      </ErrorBoundary>
     </AuthProvider>
   );
 }

@@ -1907,3 +1907,61 @@ h3 {
     grid-template-columns: 110px 1fr 96px;
   }
 }
+/* ---------- system-wide error pages (404 route + crash fallback) ---------- */
+
+.error-page {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 100dvh;
+  padding: var(--space-8) var(--space-4);
+}
+.error-card {
+  width: 100%;
+  max-width: 560px;
+  text-align: center;
+  background: linear-gradient(180deg, var(--surface-2), var(--surface));
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  padding: var(--space-8) var(--space-6);
+}
+.error-code {
+  display: inline-block;
+  font-size: 44px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+  margin-bottom: var(--space-2);
+}
+.error-card h1 {
+  font-size: var(--text-xl);
+  margin-bottom: var(--space-2);
+}
+.error-card p {
+  margin-bottom: var(--space-4);
+}
+.error-actions {
+  display: flex;
+  gap: var(--space-2);
+  justify-content: center;
+  flex-wrap: wrap;
+}
+.error-details {
+  text-align: left;
+  margin-bottom: var(--space-4);
+  font-size: var(--text-sm);
+}
+.error-details summary {
+  cursor: pointer;
+  color: var(--ink-2);
+}
+.error-details pre {
+  margin: var(--space-2) 0 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--ground);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  padding: var(--space-3);
+  font-size: var(--text-xs);
+}
