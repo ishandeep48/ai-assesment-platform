@@ -131,7 +131,7 @@ export const assessmentConfigSchema = z.object({
   aiMaxOutputTokens: z.number().int().min(128).max(8_192).default(DEFAULT_CONFIG.aiMaxOutputTokens),
   aiMaxRequests: z.number().int().min(1).max(200).default(DEFAULT_CONFIG.aiMaxRequests),
   aiReasoningLevel: z
-    .enum(['off', 'low', 'medium', 'high'])
+    .enum(['off', 'minimal', 'low', 'high', 'xhigh'])
     .default(DEFAULT_CONFIG.aiReasoningLevel),
   revealHiddenAfter: z.boolean().default(DEFAULT_CONFIG.revealHiddenAfter),
 });

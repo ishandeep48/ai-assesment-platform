@@ -213,13 +213,16 @@ export function reasoningEffortFor(level: AiReasoningLevel): string {
   switch (level) {
     case 'off':
       return 'none';
+    case 'minimal':
     case 'low':
-      return 'low';
-    case 'medium':
-      return 'medium';
     case 'high':
-      return 'high';
+    case 'xhigh':
+      return level;
   }
+  // Legacy stored configs may carry pre-fix levels (there is no "medium" on
+  // reasoning-capable servers) — coerce to the nearest real one instead of
+  // sending a value the chat template rejects.
+  return 'high';
 }
 
 export interface AssistantMessageRow {

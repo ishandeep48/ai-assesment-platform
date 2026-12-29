@@ -38,8 +38,13 @@ export type AssessmentType = 'debugging' | 'coding';
  */
 export type AssistantMode = 'reference' | 'collaborative';
 
-/** Per-assessment thinking/reasoning level (mapped to the provider parameter). */
-export type AiReasoningLevel = 'off' | 'low' | 'medium' | 'high';
+/**
+ * Per-assessment thinking/reasoning level (mapped to the provider parameter).
+ * The levels are the ones reasoning-capable servers actually accept (probed on
+ * Qwen4: none/minimal/low/high/xhigh — there is no "medium"); 'off' is sent as
+ * reasoning_effort 'none'.
+ */
+export type AiReasoningLevel = 'off' | 'minimal' | 'low' | 'high' | 'xhigh';
 
 export type TestCategory =
   | 'normal'

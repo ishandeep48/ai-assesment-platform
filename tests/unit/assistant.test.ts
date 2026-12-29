@@ -35,7 +35,7 @@ import {
 } from '../../server/assistant.js';
 import { getLlmSettings } from '../../server/settings.js';
 import { callOpenAI, callAnthropic } from '../../server/llm/providers.js';
-import type { LlmSettings } from '../../shared/types.js';
+import type { AiReasoningLevel, LlmSettings } from '../../shared/types.js';
 
 function llm(provider: LlmSettings['provider']): LlmSettings {
   return {
@@ -649,10 +649,14 @@ describe('collaborativeGuard (same fail-open architecture as realGuard)', () => 
 
 describe('reasoningEffortFor (per-assessment reasoning mapping)', () => {
   it('maps the levels to provider reasoning_effort values', () => {
+    // The levels reasoning-capable servers actually accept (no "medium").
     expect(reasoningEffortFor('off')).toBe('none');
+    expect(reasoningEffortFor('minimal')).toBe('minimal');
     expect(reasoningEffortFor('low')).toBe('low');
-    expect(reasoningEffortFor('medium')).toBe('medium');
     expect(reasoningEffortFor('high')).toBe('high');
+    expect(reasoningEffortFor('xhigh')).toBe('xhigh');
+    // Legacy stored configs may carry pre-fix levels — coerce, never send them.
+    expect(reasoningEffortFor('medium' as AiReasoningLevel)).toBe('high');
   });
 });
 

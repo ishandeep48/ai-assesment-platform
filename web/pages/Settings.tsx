@@ -17,8 +17,10 @@ interface LlmForm {
   reasoningEffort: string;
 }
 
-/** Preset reasoning levels for the ideation dropdown; Custom… covers the rest. */
-const REASONING_PRESETS = ['none', 'low', 'medium', 'high', 'xhigh'];
+/** Preset reasoning levels for the ideation dropdown; Custom… covers the rest.
+ *  Exactly the levels reasoning-capable servers accept (probed on Qwen4:
+ *  none/minimal/low/high/xhigh — there is no "medium"). */
+const REASONING_PRESETS = ['none', 'minimal', 'low', 'high', 'xhigh'];
 
 export default function Settings() {
   const { user } = useAuth();
@@ -442,8 +444,8 @@ export default function Settings() {
                   }}
                 >
                   <option value="none">None (off)</option>
+                  <option value="minimal">Minimal</option>
                   <option value="low">Low</option>
-                  <option value="medium">Medium</option>
                   <option value="high">High</option>
                   <option value="xhigh">XHigh (extra high)</option>
                   <option value="custom">Custom…</option>

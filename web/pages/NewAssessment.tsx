@@ -391,14 +391,15 @@ export default function NewAssessment() {
                   }
                 >
                   <option value="off">Off</option>
+                  <option value="minimal">Minimal</option>
                   <option value="low">Low</option>
-                  <option value="medium">Medium</option>
                   <option value="high">High</option>
+                  <option value="xhigh">XHigh</option>
                 </select>
                 <span className="hint">
-                  Applied as reasoning_effort on OpenAI-compatible endpoints. The stub and the
-                  Anthropic-compatible client do not apply a reasoning parameter — they run with
-                  thinking off.
+                  Applied as reasoning_effort on OpenAI-compatible endpoints (levels as the server
+                  accepts them — there is no “medium”). The stub and the Anthropic-compatible client
+                  do not apply a reasoning parameter — they run with thinking off.
                 </span>
                 {config.aiReasoningLevel !== 'off' &&
                   llmProvider != null &&
