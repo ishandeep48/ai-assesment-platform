@@ -607,6 +607,14 @@ export async function submitAssessment(id: string, opts: { auto?: boolean } = {}
     visiblePassed,
     edgeTotal: edgeTests.length,
     edgePassed,
+    // Per-category counts so section 10's edge basis reconciles against the
+    // appendix's hidden-test rows instead of silently disagreeing with them.
+    edgeCategoryBreakdown: EDGE_CATEGORIES.map((c) => {
+      const n = edgeTests.filter((t) => t.category === c).length;
+      return n > 0 ? `${c}×${n}` : null;
+    })
+      .filter(Boolean)
+      .join(', ') || undefined,
     compileRuns,
     compileFailures,
     submittedMedianMs,

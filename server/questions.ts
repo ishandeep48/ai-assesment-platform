@@ -162,6 +162,18 @@ export async function validateGeneratedQuestion(
             `${run.error ?? (run.timedOut ? 'timeout' : `exit ${run.exitCode}`)}. Fix the reference solution.`,
         );
       }
+      // A "large" test is a scale test: empty stdout means the reference bailed
+      // out on an out-of-bounds input (e.g. k > n where the statement says
+      // 1 <= k <= n) — reject so the fixture is regenerated instead of being
+      // scored with empty expected/actual rows.
+      if (t.category === 'large' && run.stdout.trim() === '') {
+        throw new QuestionValidationError(
+          `${t.kind} test #${i + 1} (category "large") produces EMPTY output on the reference ` +
+            'solution — its input likely violates the stated constraints (for example k > n where ' +
+            'the statement says 1 <= k <= n). Regenerate the large test with an in-bounds input ' +
+            'that produces non-empty output.',
+        );
+      }
       const passed = normalizeOutput(run.stdout) === normalizeOutput(t.expected_output);
       if (!passed) {
         // The reference compiled and ran cleanly, so its output is authoritative.

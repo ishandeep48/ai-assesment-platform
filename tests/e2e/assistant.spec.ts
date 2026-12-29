@@ -72,6 +72,17 @@ test('AI assistant: gated pane, chat reply, report usage stats', async ({ page, 
     const ed = (window as unknown as { __dapEditor: { getValue(): string } }).__dapEditor;
     return ed.getValue();
   });
+  // Park the cursor MID-LINE on existing code: insertion must still start on a
+  // fresh line, never glue onto the buffer (the old splice corrupted snapshots).
+  await page.evaluate(() => {
+    const ed = (
+      window as unknown as {
+        __dapEditor: { setValue(v: string): void; setPosition(p: { lineNumber: number; column: number }): void };
+      }
+    ).__dapEditor;
+    ed.setValue('int main() {\n    int x = 1;');
+    ed.setPosition({ lineNumber: 2, column: 15 }); // end of line 2 (mid-buffer)
+  });
   await page.getByRole('button', { name: /Insert this code block/ }).first().click();
   await expect
     .poll(async () =>
@@ -81,6 +92,12 @@ test('AI assistant: gated pane, chat reply, report usage stats', async ({ page, 
       }),
     )
     .toContain('counts["apple"] = 3;');
+  const inserted = await page.evaluate(() => {
+    const ed = (window as unknown as { __dapEditor: { getValue(): string } }).__dapEditor;
+    return ed.getValue();
+  });
+  expect(inserted).toContain('int x = 1;\n#include <unordered_map>');
+  expect(inserted).not.toContain('1;#include');
   // restore the buffer so the later compile-and-run steps are unaffected
   // (the insertion itself is already recorded as an event)
   await page.evaluate((v) => {

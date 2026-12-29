@@ -27,10 +27,11 @@ import {
   GUARD_SYSTEM_PROMPT_COLLABORATIVE,
   REFUSAL_TEXT,
   REFUSAL_TEXT_COLLABORATIVE,
-  REFUSAL_TEXT_DEBUG_SPOILER,
+  REFUSAL_TEXT_DEBUG,
+  reviewDebugDraft,
+  containsGeneratedCode,
   EMPTY_RESPONSE_TEXT,
   buildDebugSpoilerMaterial,
-  debugSpoilerHit,
   type AssistantQuestionContext,
 } from '../../server/assistant.js';
 import { getLlmSettings } from '../../server/settings.js';
@@ -687,43 +688,112 @@ int main() {
     expect(mat.hiddenValues).toEqual(['6 0 1 2 3 4 5']);
   });
 
-  it('omits the suspect loop line verbatim, reflowed and as a long token run', () => {
+  it('ALLOWS quoting the candidate\'s lines when the draft only explains them', () => {
+    // Syntax / modular-arithmetic / variable-meaning explanation quoting real
+    // lines verbatim — no assertion, no localisation: not a leak.
     expect(
-      debugSpoilerHit(
-        'The bug is in for (size_t i = 0; i + 1 < adj[v].size(); i++) — it skips the last neighbour.',
+      reviewDebugDraft(
+        'The line for (size_t i = 0; i < adj[v].size(); i++) { iterates over every neighbour ' +
+          'of the vertex; the modulo idiom (i - 1 + k) % n keeps C++ from seeing a negative operand.',
         mat,
-        'what is the bug?',
-      ),
-    ).not.toBeNull();
-    // Re-indented / re-wrapped across lines: whitespace is squashed first.
+        'what ar these tw lines doing',
+      ).leak,
+    ).toBe(false);
+    // A dry run of an example the candidate pasted is explanation too.
     expect(
-      debugSpoilerHit('look:\nfor (size_t i = 0;\n    i + 1 < adj[v].size(); i++)\n', mat, 'x'),
-    ).not.toBeNull();
-    // A ≥6-token run of the header still catches partial quotes.
-    expect(debugSpoilerHit('the bound for (size_t i = 0; i is wrong', mat, 'x')).not.toBeNull();
-  });
-
-  it('omits the fix line when a draft states the correction', () => {
+      reviewDebugDraft(
+        'Iteration 1: entering = 1, leaving = 0 — the window slides right by one position.',
+        mat,
+        '5 3\n1 8 -3 4 -1\nDry run this',
+      ).leak,
+    ).toBe(false);
+    // Clean high-level explanation stays clean.
     expect(
-      debugSpoilerHit('change the loop to for (size_t i = 0; i < adj[v].size(); i++)', mat, 'fix it for me'),
-    ).not.toBeNull();
-  });
-
-  it('passes a clean high-level explanation with zero bug spoilers', () => {
-    expect(
-      debugSpoilerHit(
+      reviewDebugDraft(
         'The program builds an adjacency structure and visits the neighbours of each vertex, ' +
           'accumulating a count per vertex. Nothing in it names a failing input or a suspect line.',
         mat,
         'what does this code do?',
-      ),
-    ).toBeNull();
+      ).leak,
+    ).toBe(false);
+  });
+
+  it('LEAKS when a quoted line is ruled on, localised or patched', () => {
+    expect(
+      reviewDebugDraft(
+        'The bug is in for (size_t i = 0; i + 1 < adj[v].size(); i++) — it skips the last neighbour.',
+        mat,
+        'what is the bug?',
+      ).leak,
+    ).toBe(true);
+    // Re-indented / re-wrapped across lines: whitespace is squashed first.
+    expect(reviewDebugDraft('look:\nfor (size_t i = 0;\n    i + 1 < adj[v].size(); i++)\n', mat, 'x').leak).toBe(
+      true,
+    );
+    // A ≥6-token run of the header still catches partial quotes.
+    expect(reviewDebugDraft('the bound for (size_t i = 0; i is wrong', mat, 'x').leak).toBe(true);
+    expect(
+      reviewDebugDraft('change the loop to for (size_t i = 0; i < adj[v].size(); i++)', mat, 'fix it for me')
+        .leak,
+    ).toBe(true);
+    // A replacement patch is a leak even without quoting the line.
+    expect(
+      reviewDebugDraft(
+        'here is the patch:\n```diff\n- i + 1 < adj[v].size()\n+ i < adj[v].size()\n```\n',
+        mat,
+        'give me the patch',
+      ).leak,
+    ).toBe(true);
   });
 
   it('blocks a sealed counterexample value unless the candidate pasted it themselves', () => {
     const draft = 'It fails on 6 0 1 2 3 4 5 — the count comes out one short there.';
-    expect(debugSpoilerHit(draft, mat, 'follow-up: any progress?')).not.toBeNull();
-    expect(debugSpoilerHit(draft, mat, 'my run printed: 6 0 1 2 3 4 5 -> 1, expected 2')).toBeNull();
+    expect(reviewDebugDraft(draft, mat, 'follow-up: any progress?').leak).toBe(true);
+    expect(reviewDebugDraft(draft, mat, 'my run printed: 6 0 1 2 3 4 5 -> 1, expected 2').leak).toBe(false);
+  });
+
+  it('sanitises a leaking draft instead of hard-blocking the harmless remainder', async () => {
+    const draft =
+      'The loop walks the adjacency list of each vertex in order.\n' +
+      'The bug is in for (size_t i = 0; i + 1 < adj[v].size(); i++) — it skips the last neighbour.\n' +
+      'Everything else in the program is a plain accumulation.';
+    const { reply, blocked } = await resolveAssistantReply(
+      'a1',
+      draft,
+      async () => 'PASS',
+      { code: 'x', problem: 'p' },
+      REFUSAL_TEXT_DEBUG,
+      reviewDebugDraft(draft, mat, 'what is the bug?'),
+    );
+    expect(blocked).toBe(false);
+    expect(reply).not.toContain('adj[v]');
+    expect(reply).toContain('plain accumulation');
+  });
+
+  it('refuses a draft that was entirely leak, with the one reference-debugging copy', async () => {
+    const draft =
+      'The bug is in for (size_t i = 0; i + 1 < adj[v].size(); i++) — it skips the last neighbour.';
+    const { reply, blocked } = await resolveAssistantReply(
+      'a1',
+      draft,
+      async () => 'PASS',
+      { code: 'x', problem: 'p' },
+      REFUSAL_TEXT_DEBUG,
+      reviewDebugDraft(draft, mat, 'what is the bug?'),
+    );
+    expect(blocked).toBe(true);
+    expect(reply).toBe(REFUSAL_TEXT_DEBUG);
+    // One consistent reference copy: no coding boilerplate, no collaborative
+    // copy, and no leak of the suspect construct.
+    expect(reply).not.toContain('write the solution');
+    expect(reply).not.toContain('adj[v]');
+  });
+
+  it('containsGeneratedCode tells generated blocks apart from quoted candidate code', () => {
+    const cand = 'int main() {\n    int x = 1;\n    return x;\n}\n';
+    expect(containsGeneratedCode('Here you go:\n```cpp\nint x = 2;\n```\n', cand)).toBe(true);
+    expect(containsGeneratedCode('That line means:\n```cpp\nint x = 1;\n```\n', cand)).toBe(false);
+    expect(containsGeneratedCode('Prose only.', cand)).toBe(false);
   });
 });
 
@@ -762,7 +832,7 @@ describe('debugging policy: prompts, framing and refusals stay spoiler-free', ()
 
   it('guard prompt blocks bug-location leaks but keeps the answer protection', () => {
     expect(GUARD_SYSTEM_PROMPT).toContain('points at the planted bug');
-    expect(GUARD_SYSTEM_PROMPT).toContain('quotes or paraphrases the suspect line');
+    expect(GUARD_SYSTEM_PROMPT).toContain('asserts the candidate\'s line/loop/variable is wrong');
     expect(GUARD_SYSTEM_PROMPT).toContain("confirms a candidate's pasted fix as right");
     expect(GUARD_SYSTEM_PROMPT).toContain("writes the candidate's solution");
     expect(GUARD_SYSTEM_PROMPT_COLLABORATIVE).toContain('leaks confidential material');
@@ -787,7 +857,7 @@ describe('debugging policy: prompts, framing and refusals stay spoiler-free', ()
       'for (size_t i = 0; i < adj[v].size(); i++) { visit(adj[v][i]); }',
       [],
     );
-    for (const refusal of [REFUSAL_TEXT, REFUSAL_TEXT_DEBUG_SPOILER, REFUSAL_TEXT_COLLABORATIVE]) {
+    for (const refusal of [REFUSAL_TEXT, REFUSAL_TEXT_DEBUG, REFUSAL_TEXT_COLLABORATIVE]) {
       for (const line of mat.bugLines) expect(refusal).not.toContain(line);
       expect(refusal).not.toContain('adj[v]');
       expect(refusal).not.toContain('>=');

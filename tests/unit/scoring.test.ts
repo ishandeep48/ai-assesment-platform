@@ -36,6 +36,14 @@ describe('computeScore', () => {
     expect(correctness?.points).toBe(20); // 3/6 * 40
   });
 
+  it('enumerates the counted edge categories so the basis reconciles with the appendix', () => {
+    const s = scoreWith({ edgeCategoryBreakdown: 'boundary×1, empty×1, large×1, negative×1' });
+    const edge = s.components.find((c) => c.name === 'Edge-case handling');
+    expect(edge?.detail).toContain('5/5 edge-category hidden tests passed');
+    expect(edge?.detail).toContain('boundary×1, empty×1, large×1, negative×1');
+    expect(edge?.detail).toContain('see the appendix');
+  });
+
   it('penalizes compile failures', () => {
     const s = scoreWith({ compileRuns: 4, compileFailures: 2 });
     const comp = s.components.find((c) => c.name === 'Compile reliability');

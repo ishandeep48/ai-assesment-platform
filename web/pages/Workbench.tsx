@@ -496,6 +496,9 @@ export default function Workbench() {
     const ed = editorRef.current;
     if (!ed) return;
     const pos = ed.getPosition() ?? { lineNumber: 1, column: 1 };
+    // Insert on a fresh line: splicing at a mid-line cursor glued the block onto
+    // the existing code (and into the snapshots) — e.g. `...% n;long long ...`.
+    const prefix = pos.column === 1 ? '' : '\n';
     ed.executeEdits('ai-insert', [
       {
         range: {
@@ -504,7 +507,7 @@ export default function Workbench() {
           endLineNumber: pos.lineNumber,
           endColumn: pos.column,
         },
-        text: `${block}\n`,
+        text: `${prefix}${block}\n`,
       },
     ]);
     ed.focus();

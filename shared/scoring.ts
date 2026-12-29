@@ -8,6 +8,12 @@ export interface ScoringInput {
   /** Edge-category hidden tests (boundary/empty/duplicates/large/negative). */
   edgeTotal: number;
   edgePassed: number;
+  /**
+   * Per-category counts of the edge tests (e.g. "boundary×1, large×1"), so the
+   * report's edge basis can be reconciled row-by-row against the appendix
+   * instead of contradicting it.
+   */
+  edgeCategoryBreakdown?: string;
   compileRuns: number;
   compileFailures: number;
   /** Median runtime of the submitted solution (ms); null when not measurable. */
@@ -68,7 +74,11 @@ export function computeScore(input: ScoringInput): ScoreResult {
   let edgeDetail: string;
   if (input.edgeTotal > 0) {
     edge = (input.edgePassed / input.edgeTotal) * 15;
-    edgeDetail = `${input.edgePassed}/${input.edgeTotal} edge-category hidden tests passed x 15`;
+    edgeDetail = `${input.edgePassed}/${input.edgeTotal} edge-category hidden tests passed${
+      input.edgeCategoryBreakdown
+        ? ` (categories counted: ${input.edgeCategoryBreakdown}; see the appendix)`
+        : ''
+    } x 15`;
   } else {
     edge = input.hiddenTotal > 0 ? (input.hiddenPassed / input.hiddenTotal) * 15 : 0;
     edgeDetail = `No edge-category hidden tests generated; scaled by hidden pass rate (${input.hiddenPassed}/${input.hiddenTotal}) x 15`;

@@ -75,6 +75,16 @@ describe.skipIf(!hasSandbox)('generator-backed large tests (stage-3 validation)'
     );
   });
 
+  it('rejects a large test whose reference output is empty (out-of-bounds fixture)', async () => {
+    const raw = stubQuestion('Easy', 'coding');
+    // A reference that prints nothing reproduces the k>n bailed-out fixture:
+    // the oracle would otherwise "repair" expected to an empty string.
+    raw.reference_solution = '#include <iostream>\nint main() {\n    return 0;\n}\n';
+    await expect(validateGeneratedQuestion(newAssessmentId(), raw, 'coding')).rejects.toThrow(
+      /EMPTY output/,
+    );
+  });
+
   it('keeps legacy literal-only tests working (backward compatibility)', async () => {
     // Legacy payloads are small literals — they must pass through untouched.
     // (Oversized legacy literals are exactly what the budget now rejects: test 2.)

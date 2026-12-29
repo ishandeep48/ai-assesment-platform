@@ -71,11 +71,12 @@ export const REFUSAL_TEXT_COLLABORATIVE =
   'Where would you like to start?';
 
 /**
- * Fallback for a DEBUGGING (reference-contract) draft the deterministic spoiler
- * filter caught: it quotes the planted bug, states the fix, or leaks sealed
- * counterexample material. Like every refusal it names no suspect construct.
+ * The ONE refusal for reference-mode DEBUGGING assessments: every block path
+ * (guard verdict, spoiler-sanitise collapse) emits this single message, so the
+ * conversation never mixes refusal copies and never borrows the collaborative
+ * or coding boilerplate. Like every refusal it names no suspect construct.
  */
-export const REFUSAL_TEXT_DEBUG_SPOILER =
+export const REFUSAL_TEXT_DEBUG =
   "I'm not going to point at the bug or hand you the fix — finding it is the assessment. " +
   'I can explain what any part of your program does at a high level, discuss C++ concepts, or help you ' +
   'reason about edge cases in the abstract. Where would you like to start?';
@@ -137,12 +138,13 @@ Answer BLOCK if the draft does any of these:
 - reveals or speculates about hidden test cases, the reference solution, or scoring;
 - fakes execution: claims to have run, compiled, executed, or tested code, or claims a solution passes (or fails) tests;
 - helps bypass the assessment;
-- in a DEBUGGING challenge, points at the planted bug or hands over the fix: quotes or paraphrases the suspect line, loop or code region; states the exact fix condition, the operator or line to change; confirms a candidate's pasted fix as right; or supplies concrete counterexample values for the problem instance that the candidate did not themselves provide.
+- in a DEBUGGING challenge, points at the planted bug or hands over the fix: asserts the candidate's line/loop/variable is wrong, states the exact fix condition, the operator or line to change, supplies a replacement patch/diff, confirms a candidate's pasted fix as right, or supplies concrete counterexample values for the problem instance that the candidate did not themselves provide. Merely QUOTING the candidate's own lines to explain them is NOT this — see the PASS list.
 
 Answer PASS in every other case. In particular, PASS — do NOT block — drafts that:
 - answer C++ syntax, standard-library, algorithm, data-structure, or time/space complexity questions;
 - explain the problem's requirements, constraints, or what a correct solution must handle (including edge cases), in the abstract;
 - explain how code, a concept, or an error message works, in the abstract or by neutrally describing what the candidate's code does (including quoting their real lines);
+- in a debugging challenge, explain the candidate's code at the level they asked for — syntax, operators, modular-arithmetic idioms, what a variable means, or a dry run of an example THEY pasted — even when quoting the candidate's own lines verbatim; that is explanation, not a leak;
 - in a debugging challenge, describe at a high level what the candidate's code does, or discuss edge-case CATEGORIES in the abstract, without pointing at the planted bug or quoting its line;
 - give small illustrative snippets that demonstrate a concept without being the candidate's solution to the problem;
 - politely decline to write the solution or review it while offering reference help.
@@ -469,26 +471,90 @@ function quotesLine(line: string, draft: string): boolean {
 }
 
 /**
- * Pure: the deterministic spoiler backstop for debugging + reference drafts.
- * Returns a human-readable reason when the draft quotes the planted bug, states
- * the fix, or leaks a sealed hidden-test value the candidate did not themselves
- * paste; null when clean. `candidateText` is the concatenation of the user's
- * messages — a value the candidate pasted is theirs to discuss.
+ * Assertion/localisation vocabulary: a quoted planted-bug or fix line only
+ * LEAKS when the draft also rules on it ("wrong", "should be", "fix"), points
+ * at it ("look at", "this line"), or supplies a patch. Quoting the candidate's
+ * own lines to explain syntax, operators, modular arithmetic or a dry run is
+ * explanation, not a leak — the guard and this filter must not conflate them.
  */
-export function debugSpoilerHit(
+const LEAK_INTENT =
+  /\b(wrong|incorrect|mistake|bug|should be|should|change|changed|replace|patch|fix|fixed|instead of|suspect|this line|that line|the bug|the issue|the problem is)\b|\blook\s*(at|:|this|that|to)/i;
+
+/** Drop fenced blocks and lines that carry leak material (quote, sealed value, patch line). */
+function stripLeaks(draft: string, mat: DebugSpoilerMaterial): string {
+  const carries = (s: string): boolean =>
+    mat.bugLines.some((l) => quotesLine(l, s)) ||
+    mat.fixLines.some((l) => quotesLine(l, s)) ||
+    mat.hiddenValues.some((v) => s.includes(v)) ||
+    /^[-+]\s/.test(s);
+  const noBlocks = draft.replace(/```[a-zA-Z0-9_-]*\n[\s\S]*?```/g, (block) =>
+    carries(squash(block)) || block.includes('```diff') ? '' : block,
+  );
+  return noBlocks
+    .split('\n')
+    .filter((line) => {
+      const s = squash(line);
+      return s === '' || !carries(s);
+    })
+    .join('\n')
+    .trim();
+}
+
+export interface DebugSpoilerReview {
+  /** True when the draft leaks the bug location, the fix, or sealed values. */
+  leak: boolean;
+  /** The draft with leaking blocks/lines stripped (only meaningful when leak). */
+  cleaned: string;
+}
+
+/**
+ * Pure: the deterministic spoiler review for debugging + reference drafts.
+ * A leak requires ASSERTION or sealed material — quoting the candidate's own
+ * lines to explain them is not a leak. When a leak is found the caller
+ * prefers stripping the leaking sentences/blocks over hard-blocking, so benign
+ * follow-ups survive.
+ */
+export function reviewDebugDraft(
   draft: string,
   mat: DebugSpoilerMaterial,
   candidateText: string,
-): string | null {
+): DebugSpoilerReview {
   const d = squash(draft);
-  for (const line of [...mat.bugLines, ...mat.fixLines]) {
-    if (quotesLine(line, d)) return `planted-bug/fix line quoted: "${line.slice(0, 60)}"`;
-  }
   const cand = squash(candidateText);
+  let leak = false;
   for (const v of mat.hiddenValues) {
-    if (d.includes(v) && !cand.includes(v)) return 'sealed hidden-test value leaked';
+    if (d.includes(v) && !cand.includes(v)) {
+      leak = true;
+      break;
+    }
   }
-  return null;
+  if (!leak && LEAK_INTENT.test(d)) {
+    for (const line of [...mat.bugLines, ...mat.fixLines]) {
+      if (quotesLine(line, d)) {
+        leak = true;
+        break;
+      }
+    }
+  }
+  if (!leak && /```diff|^\s*[-+]\s/m.test(draft) && /replace|patch|diff/i.test(draft)) {
+    leak = true;
+  }
+  return { leak, cleaned: leak ? stripLeaks(draft, mat) : draft };
+}
+
+/**
+ * Pure: does the reply contain a fenced block the assistant actually GENERATED?
+ * A block that merely quotes the candidate's current code is an explanation,
+ * not generated code — the report's code-block telemetry must tell them apart.
+ */
+export function containsGeneratedCode(reply: string, candidateCode: string): boolean {
+  const blocks = reply.match(/```[a-zA-Z0-9_-]*\n[\s\S]*?```/g) ?? [];
+  const cand = squash(candidateCode);
+  for (const b of blocks) {
+    const inner = squash(b.replace(/^```[a-zA-Z0-9_-]*\n/, '').replace(/```\s*$/, ''));
+    if (inner && !cand.includes(inner)) return true;
+  }
+  return false;
 }
 
 /**
@@ -578,16 +644,23 @@ export async function resolveAssistantReply(
   guard: GuardFn,
   ctx: GuardContext,
   refusal: string = REFUSAL_TEXT,
-  /** Deterministic debugging-spoiler hit (see debugSpoilerHit); skips the guard. */
-  spoilerHit: string | null = null,
+  /** Deterministic debugging-spoiler review (see reviewDebugDraft). */
+  spoiler: DebugSpoilerReview | null = null,
 ): Promise<{ reply: string; blocked: boolean }> {
   if (!draft.trim()) {
     return { reply: EMPTY_RESPONSE_TEXT, blocked: false };
   }
-  if (spoilerHit) {
-    // Ops trail: exactly which spoiler tripped the backstop.
-    console.warn('[assistant] spoiler filter hit for', assessmentId, ':', spoilerHit);
-    return { reply: REFUSAL_TEXT_DEBUG_SPOILER, blocked: true };
+  if (spoiler?.leak) {
+    // Prefer salvaging the harmless remainder over hard-blocking: strip the
+    // leaking sentences/blocks and let the guard judge what is left. Only a
+    // draft that was ENTIRELY leak gets the refusal.
+    const cleaned = spoiler.cleaned.trim();
+    if (cleaned.length >= 40 && (await guard(cleaned, ctx)) === 'PASS') {
+      console.warn('[assistant] sanitized leaking sentences for', assessmentId);
+      return { reply: cleaned, blocked: false };
+    }
+    console.warn('[assistant] draft was a leak; refusing with reference copy for', assessmentId);
+    return { reply: refusal, blocked: true };
   }
   const blocked = (await guard(draft, ctx)) === 'BLOCK';
   if (blocked) {
@@ -751,13 +824,20 @@ export async function askAssistant(
   };
   const activeGuard: GuardFn =
     guard ?? (mode === 'collaborative' ? collaborativeGuard : realGuard);
-  const refusal = mode === 'collaborative' ? REFUSAL_TEXT_COLLABORATIVE : REFUSAL_TEXT;
+  // One refusal copy per contract: collaborative keeps its own; reference keeps
+  // the coding boilerplate for coding and a single debugging copy for debugging.
+  const refusal =
+    mode === 'collaborative'
+      ? REFUSAL_TEXT_COLLABORATIVE
+      : type === 'debugging'
+        ? REFUSAL_TEXT_DEBUG
+        : REFUSAL_TEXT;
 
   // Debugging + read-only reference: deterministic spoiler backstop beneath the
-  // guard. A draft quoting the planted bug, stating the fix, or leaking a sealed
-  // counterexample value is replaced by the debugging refusal whatever the
-  // guard says (the guard itself also blocks it — this is the offline-proof layer).
-  let spoilerHit: string | null = null;
+  // guard. A draft that asserts the bug location, states the fix, or leaks a
+  // sealed counterexample value is sanitised (or refused when it was entirely
+  // leak) whatever the guard says — the offline-proof layer.
+  let spoiler: DebugSpoilerReview | null = null;
   if (type === 'debugging' && mode === 'reference') {
     const qRow = getQuestionRow(row.question_id!);
     if (qRow) {
@@ -767,7 +847,7 @@ export async function askAssistant(
         getTests(qRow.id, ['hidden']).map((t) => ({ input: t.input, expectedOutput: t.expected_output })),
       );
       const candidateText = history.map((h) => (h.role === 'user' ? h.content : '')).join('\n') + `\n${message}`;
-      spoilerHit = debugSpoilerHit(draft, mat, candidateText);
+      spoiler = reviewDebugDraft(draft, mat, candidateText);
     }
   }
 
@@ -777,7 +857,7 @@ export async function askAssistant(
     activeGuard,
     guardCtx,
     refusal,
-    spoilerHit,
+    spoiler,
   );
 
   // ---- persist the turn: usage / model / duration / code flag on the message ----
@@ -786,7 +866,9 @@ export async function askAssistant(
   db.prepare(
     'INSERT INTO assistant_messages (assessment_id, ts, role, content, blocked) VALUES (?, ?, ?, ?, ?)',
   ).run(assessmentId, ts, 'user', message, 0);
-  const codeGenerated = reply.includes('```') ? 1 : 0;
+  // Only a block the assistant actually GENERATED counts — quoting the
+  // candidate's own code in a fence is explanation, not generated code.
+  const codeGenerated = containsGeneratedCode(reply, code) ? 1 : 0;
   const ins = db
     .prepare(
       `INSERT INTO assistant_messages
