@@ -44,11 +44,18 @@ async function http<T>(path: string, init?: RequestInit): Promise<T> {
     body = text;
   }
   if (!res.ok) {
-    const b = body as { error?: string; details?: string[]; instructions?: string } | string;
+    const b = body as { error?: string; details?: unknown; instructions?: string } | string;
     if (typeof b === 'string') {
       throw new ApiError(b.slice(0, 300) || `HTTP ${res.status}`, res.status);
     }
-    throw new ApiError(b?.error ?? `HTTP ${res.status}`, res.status, b?.details, b?.instructions);
+    // Never trust the wire shape: a non-array details (older servers sent a
+    // string) used to crash the error banner and blank the page.
+    const details = Array.isArray(b?.details)
+      ? (b.details as string[])
+      : b?.details != null
+        ? [String(b.details)]
+        : undefined;
+    throw new ApiError(b?.error ?? `HTTP ${res.status}`, res.status, details, b?.instructions);
   }
   return body as T;
 }

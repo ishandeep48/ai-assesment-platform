@@ -131,15 +131,16 @@ export function ConfirmDialog({
 
 export function ErrorNote({ error }: { error: unknown }) {
   if (!error) return null;
-  const e = error as { message?: string; details?: string[]; instructions?: string };
+  const e = error as { message?: string; details?: unknown; instructions?: string };
+  const details = Array.isArray(e?.details) ? (e.details as string[]) : [];
   return (
     <div className="banner banner-danger" role="alert">
       <div className="banner-body">
         <div className="banner-title">Something went wrong</div>
         <div>{e?.message ?? String(error)}</div>
-        {e?.details && e.details.length > 0 && (
+        {details.length > 0 && (
           <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-            {e.details.map((d, i) => (
+            {details.map((d, i) => (
               <li key={i}>{d}</li>
             ))}
           </ul>

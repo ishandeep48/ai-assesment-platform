@@ -560,7 +560,15 @@ app.use(
       return;
     }
     if (err.name === 'ZodError') {
-      res.status(400).json({ error: 'Invalid request', details: String(err) });
+      // details MUST be an array: the client renders it as a list (a string
+      // here used to crash the error banner and blank the page).
+      const issues = (err as { issues?: { path?: (string | number)[]; message?: string }[] }).issues;
+      res.status(400).json({
+        error: 'Invalid request',
+        details: Array.isArray(issues)
+          ? issues.slice(0, 8).map((i) => `${(i.path ?? []).join('.') || '(root)'}: ${i.message ?? ''}`)
+          : [String(err)],
+      });
       return;
     }
     console.error('[api error]', err);
