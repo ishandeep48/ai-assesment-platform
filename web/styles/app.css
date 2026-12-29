@@ -112,6 +112,25 @@ h3 {
   min-width: 0;
   overflow-x: hidden;
   padding: var(--space-6) var(--space-6) var(--space-8);
+  /* Workspace backdrop: a very soft warm wash anchored behind the content
+     column plus a faint architectural dot grid, so pages read as a lit desk
+     instead of falling back to a near-black void. Both layers are low-contrast
+     and sit behind content; the workbench paints its own ground over them. */
+  background-image:
+    radial-gradient(
+      1100px 520px at 50% -12%,
+      color-mix(in srgb, var(--accent) 5%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      circle at 1px 1px,
+      color-mix(in srgb, var(--line) 75%, transparent) 1px,
+      transparent 1.6px
+    );
+  background-size:
+    auto,
+    24px 24px;
+  background-repeat: no-repeat, repeat;
 }
 .main.full-bleed {
   padding: 0;
@@ -136,6 +155,26 @@ h3 {
 
 .page-enter {
   animation: page-in var(--motion-slow) var(--ease-out);
+}
+
+/* ---------- centered status screens ---------- */
+
+/* Loading / generating / idle / cancelled / ready states live inside a
+   bounded workspace frame — a soft wash behind a hairline border — so the
+   status card never floats alone in empty ground. */
+.status-screen {
+  max-width: 620px;
+  margin: var(--space-8) auto 0;
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background:
+    radial-gradient(130% 90% at 50% 0%, var(--accent-soft), transparent 55%),
+    linear-gradient(180deg, var(--surface-2), var(--surface));
+}
+.status-screen > .card {
+  background: var(--surface);
+  border-color: var(--line-strong);
 }
 @keyframes page-in {
   from {
@@ -1421,7 +1460,7 @@ h3 {
 .dialog-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(5, 7, 10, 0.6);
+  background: var(--scrim);
   backdrop-filter: blur(2px);
   display: flex;
   align-items: center;

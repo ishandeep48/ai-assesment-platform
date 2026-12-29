@@ -6,13 +6,16 @@
    ========================================================================= */
 
 :root {
-  /* ---- surfaces (dark-first default) ---- */
-  --ground: #0b0d10;        /* app background — deep charcoal */
-  --surface: #111419;       /* panels, cards */
-  --surface-2: #171b22;     /* elevated surfaces, hover fills */
-  --surface-3: #1f2530;     /* highest elevation, active fills */
-  --line: #262c35;          /* subtle borders */
-  --line-strong: #343d4b;   /* emphasized borders, dividers */
+  /* ---- surfaces (dark-first default) ----
+     The ladder is deliberately spread: --ground sits clearly above pure black
+     (a lifted charcoal, not a void) and every step up is perceptible, so cards,
+     tiles and buttons never melt into the backdrop. */
+  --ground: #14181f;        /* app background — lifted charcoal */
+  --surface: #1a1f29;       /* panels, cards */
+  --surface-2: #222937;     /* elevated surfaces, hover fills */
+  --surface-3: #2c3444;     /* highest elevation, active fills */
+  --line: #2e3542;          /* subtle borders */
+  --line-strong: #3b4453;   /* emphasized borders, dividers */
 
   /* ---- ink ---- */
   --ink: #e7eaf0;           /* primary text */
@@ -22,7 +25,7 @@
   /* ---- accent: warm amber/ochre — the workstation's signal colour ---- */
   --accent: #d49b4b;
   --accent-strong: #e3b268; /* hover */
-  --accent-ink: #0b0d10;    /* text on accent fill (7.9:1) */
+  --accent-ink: #14181f;    /* text on accent fill (7.3:1) */
   --accent-soft: rgba(212, 155, 75, 0.14);
   --accent-line: rgba(212, 155, 75, 0.4);
   /* same-hue tonal companion for the sparkline — amber, never a second hue */
@@ -69,6 +72,8 @@
   /* ---- elevation: thin borders, shadows only for overlays ---- */
   --shadow-overlay: 0 16px 48px rgba(0, 0, 0, 0.55), 0 2px 8px rgba(0, 0, 0, 0.4);
   --ring: 0 0 0 2px var(--ground), 0 0 0 4px var(--accent);
+  /* modal scrim — a token so dialogs never hardcode a near-black wash */
+  --scrim: rgba(8, 10, 14, 0.62);
 
   /* ---- layout ---- */
   --content-max: 1180px;
@@ -88,8 +93,8 @@
   /* ---- frosted glass (navbar, hero highlights, key cards) ----
      Translucent layers over --ground/--surface; the e2e contrast audit
      alpha-composites these, so keep them opaque enough to hold AA. */
-  --glass-bg: rgba(17, 20, 25, 0.66);
-  --glass-bg-strong: rgba(23, 27, 34, 0.78);
+  --glass-bg: rgba(26, 31, 41, 0.66);
+  --glass-bg-strong: rgba(34, 41, 55, 0.78);
   --glass-border: rgba(231, 234, 240, 0.09);
   --glass-highlight: rgba(231, 234, 240, 0.13);
   --glass-blur: blur(18px) saturate(1.5);
@@ -124,6 +129,7 @@
   --danger-soft: rgba(207, 79, 87, 0.1);
 
   --shadow-overlay: 0 16px 48px rgba(20, 24, 32, 0.18), 0 2px 8px rgba(20, 24, 32, 0.08);
+  --scrim: rgba(21, 24, 29, 0.45);
 
   --glass-bg: rgba(255, 255, 255, 0.68);
   --glass-bg-strong: rgba(255, 255, 255, 0.8);

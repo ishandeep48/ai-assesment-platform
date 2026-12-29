@@ -530,9 +530,11 @@ export default function Workbench() {
 
   if (!view && !error) {
     return (
-      <div className="generating-card">
-        <span className="spinner" aria-hidden="true" />
-        <div className="muted">Loading assessment…</div>
+      <div className="status-screen">
+        <div className="card generating-card">
+          <span className="spinner" aria-hidden="true" />
+          <div className="muted">Loading assessment…</div>
+        </div>
       </div>
     );
   }
@@ -558,7 +560,7 @@ export default function Workbench() {
     ];
     const fixing = gp?.phase === 'fixing';
     return (
-      <div style={{ maxWidth: 560, margin: '48px auto', padding: '0 16px' }}>
+      <div className="status-screen">
         <h1 className="sr-only">Assessment workbench</h1>
         <div className="card generating-card">
           <h2 style={{ margin: '0 0 6px', fontSize: 'var(--text-xl)' }}>Creating your question</h2>
@@ -641,7 +643,7 @@ export default function Workbench() {
 
   if (view.status === 'IDLE') {
     return (
-      <div style={{ maxWidth: 560, margin: '48px auto', padding: '0 16px' }}>
+      <div className="status-screen">
         <h1 className="sr-only">Assessment workbench</h1>
         <ErrorNote error={view.lastError ? new Error(view.lastError) : null} />
         <div className="card" style={{ textAlign: 'center' }}>
@@ -683,7 +685,7 @@ export default function Workbench() {
 
   if (view.status === 'CANCELLED') {
     return (
-      <div style={{ maxWidth: 560, margin: '48px auto', padding: '0 16px' }}>
+      <div className="status-screen">
         <h1 className="sr-only">Assessment workbench</h1>
         <div className="card" style={{ textAlign: 'center' }}>
           <span className="cancelled-icon" aria-hidden="true">
@@ -725,7 +727,7 @@ export default function Workbench() {
 
   if (view.status === 'READY') {
     return (
-      <div style={{ maxWidth: 560, margin: '48px auto', padding: '0 16px' }}>
+      <div className="status-screen">
         <h1 className="sr-only">Assessment workbench</h1>
         <div className="card" style={{ textAlign: 'center' }}>
           <span className="ready-check" aria-hidden="true">
